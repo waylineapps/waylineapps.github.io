@@ -1,0 +1,91 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>A ride route for you · Tarmac &amp; Trail</title>
+<meta name="robots" content="noindex">
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<style>
+  html, body { margin: 0; height: 100%; font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif; background: #111; color: #f2f2f2; }
+  #map { position: absolute; inset: 0 0 auto 0; height: 55%; }
+  #card { position: absolute; left: 0; right: 0; bottom: 0; top: 52%; z-index: 1000; background: #17191e; border-radius: 18px 18px 0 0;
+          padding: 18px 18px 24px; box-shadow: 0 -4px 16px rgba(0,0,0,.4); overflow: auto; }
+  h1 { font-size: 22px; margin: 0 0 4px; color: #f5b014; }
+  .dim { color: #aab; font-size: 15px; margin: 4px 0; }
+  .btn { display: block; text-align: center; text-decoration: none; font-weight: 800; font-size: 17px; border-radius: 14px; padding: 16px; margin-top: 12px; }
+  .main { background: #f5b014; color: #111; }
+  .ghost { border: 1px solid #333; color: #f2f2f2; }
+  #brand { position: absolute; top: 12px; left: 12px; z-index: 1000; background: rgba(17,17,17,.85); padding: 6px 10px; border-radius: 10px; font-size: 13px; font-weight: 700; }
+</style>
+</head>
+<body>
+<div id="map"></div>
+<div id="brand">Tarmac &amp; Trail</div>
+<div id="card">
+  <h1 id="name">Loading the route…</h1>
+  <div class="dim" id="info"></div>
+  <div class="dim" id="meet"></div>
+  <a class="btn main" id="open" href="#" style="display:none">Open in Tarmac &amp; Trail</a>
+  <a class="btn ghost" id="play" href="#" style="display:none">Get Tarmac &amp; Trail on Google Play</a>
+  <a class="btn ghost" id="maps" href="#" style="display:none">Directions to the meet point</a>
+  <p class="dim" id="hint" style="display:none">Don't have the app? Install it from Google Play, then open it: this route will be waiting for you.</p>
+</div>
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script>
+  const SUPABASE_URL = 'https://vqtwjhzamqctgneibmws.supabase.co';
+  const KEY = 'sb_publishable__-DIDBR0wSSNQ_QA1aXOeQ_r5-fwZKr';
+  const PKG = 'com.ridewithustwo.wayline';
+  const token = (new URLSearchParams(location.search).get('t') || '').replace(/[^a-z0-9]/gi, '');
+  const $ = (id) => document.getElementById(id);
+  const map = L.map('map', { zoomControl: false }).setView([54.5, -2.5], 6);
+  L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 18, attribution: '&copy; OpenStreetMap contributors' }).addTo(map);
+
+  const play = 'https://play.google.com/store/apps/details?id=' + PKG + '&referrer=' + encodeURIComponent('route=' + token);
+  const android = /android/i.test(navigator.userAgent);
+  function km(pts) {
+    let d = 0;
+    for (let i = 1; i < pts.length; i++) {
+      const [a, b] = [pts[i - 1], pts[i]];
+      const x = (b[1] - a[1]) * Math.PI / 180 * Math.cos((a[0] + b[0]) * Math.PI / 360), y = (b[0] - a[0]) * Math.PI / 180;
+      d += Math.sqrt(x * x + y * y) * 6371;
+    }
+    return d;
+  }
+  async function load() {
+    if (!token) { $('name').textContent = 'This link is missing its code.'; return; }
+    try {
+      const r = await fetch(SUPABASE_URL + '/rest/v1/rpc/get_shared_route', {
+        method: 'POST', headers: { apikey: KEY, Authorization: 'Bearer ' + KEY, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ t: token })
+      });
+      const rows = await r.json();
+      const s = Array.isArray(rows) ? rows[0] : null;
+      if (!s) { $('name').textContent = 'This route link has ended.'; $('info').textContent = 'Ask your mate to send the invite again.'; return; }
+      document.title = s.name + ' · Tarmac & Trail';
+      $('name').textContent = s.name;
+      const d = km(s.points);
+      $('info').textContent = Math.round(d * 0.621371) + ' miles (' + Math.round(d) + ' km)';
+      const line = L.polyline(s.points, { color: '#f5b014', weight: 5 }).addTo(map);
+      map.fitBounds(line.getBounds(), { padding: [24, 24] });
+      if (s.meet_lat != null) {
+        L.circleMarker([s.meet_lat, s.meet_lon], { radius: 9, color: '#fff', weight: 3, fillColor: '#2bb3a3', fillOpacity: 1 }).addTo(map).bindTooltip('Meet here');
+        const when = s.meet_at ? new Date(s.meet_at).toLocaleString('en-GB', { weekday: 'long', day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' }) + ' · ' : '';
+        $('meet').textContent = when + 'Meet: ' + (s.meet_name || 'see the map');
+        $('maps').href = 'https://www.google.com/maps/dir/?api=1&destination=' + s.meet_lat + ',' + s.meet_lon;
+        $('maps').style.display = 'block';
+      }
+      if (android) {
+        // Opens the app on this route if it's installed; if not, Chrome goes to Google Play instead.
+        $('open').href = 'intent://route?t=' + token + '#Intent;scheme=wayline;package=' + PKG + ';S.browser_fallback_url=' + encodeURIComponent(play) + ';end';
+        $('open').style.display = 'block';
+      }
+      $('play').href = play;
+      $('play').style.display = 'block';
+      $('hint').style.display = 'block';
+    } catch (e) { $('name').textContent = 'Couldn\'t load the route. Check you have signal and try again.'; }
+  }
+  load();
+</script>
+</body>
+</html>
