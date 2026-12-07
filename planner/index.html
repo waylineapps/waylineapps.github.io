@@ -82,6 +82,16 @@
   </div>
   <p class="dim" style="margin:6px 0 0">Plan a ride on the big screen, then send it to <b>Tarmac &amp; Trail</b> on your phone.</p>
 
+  <div class="box" id="guide" style="margin-top:12px;border-color:var(--amber)">
+    <b style="color:var(--amber)">How to plan a ride</b>
+    <ol style="margin:8px 0 0;padding-left:20px;line-height:1.5;font-size:14px">
+      <li id="g1"><b>Start:</b> search for a place below, or click the map.</li>
+      <li id="g2"><b>Finish:</b> click the map again, or tick "Finish back at the start" for a round trip.</li>
+      <li id="g3"><b>Make it yours:</b> add more pins, or drag the orange line onto roads you like.</li>
+    </ol>
+    <p class="dim" style="margin:8px 0 0">No idea where to go? Drop a start, then press <b>Make a loop</b> further down.</p>
+  </div>
+
   <h2>Find a place</h2>
   <input type="text" id="q" placeholder="Town, postcode or café name" autocomplete="off">
   <div id="results"></div>
@@ -125,6 +135,13 @@
     <div class="row">
       <input type="number" id="loopN" value="2" min="0.5" step="0.5" aria-label="How long">
       <select id="loopBy" aria-label="Hours or distance"><option value="h">hours</option><option value="d">miles</option></select>
+    </div>
+    <div class="row" style="margin-top:8px">
+      <select id="loopDir" aria-label="Which way to head">
+        <option value="">Head any direction</option>
+        <option value="0">Head north</option><option value="45">Head north east</option><option value="90">Head east</option><option value="135">Head south east</option>
+        <option value="180">Head south</option><option value="225">Head south west</option><option value="270">Head west</option><option value="315">Head north west</option>
+      </select>
     </div>
     <div class="row" style="margin-top:8px">
       <button id="loop">Make a loop</button>
@@ -239,10 +256,26 @@
     say('');
     if (S.locked) return draw();
     if (S.pts.length < 2 && !(S.round && S.pts.length > 1)) { S.route = null; return draw(); }
-    const points = S.pts.map((p) => ({ lat: p.lat, lon: p.lon }));
-    if (S.round) points.push(points[0]);
     busy(true);
     try {
+      // Pins dropped by hand are checked once: nudged onto the nearest road, or left out if there isn't one (the sea).
+      const fresh = S.pts.filter((p) => !p.ok && !p.keep).slice(0, 8);
+      if (fresh.length) {
+        try {
+          const sn = (await api({ action: 'snap', points: fresh.map((p) => ({ lat: p.lat, lon: p.lon })) })).points || [];
+          if (id !== reqId) return;
+          let lost = 0;
+          fresh.forEach((p, k) => {
+            const q = sn[k]; if (!q) return;
+            if (q.d < 0 || q.d > 3000) { const at = S.pts.indexOf(p); if (at >= 0) { S.pts.splice(at, 1); lost++; } }
+            else { if (q.d > 150) { p.lat = q.lat; p.lon = q.lon; } p.ok = true; }
+          });
+          if (lost) say(lost > 1 ? "Some pins were in the sea or miles from a road, so I left them out." : "That pin is in the sea or miles from a road, so I left it out.");
+        } catch (e) { if (id !== reqId) return; }
+      }
+      if (S.pts.length < 2 && !(S.round && S.pts.length > 1)) { S.route = null; draw(); return; }
+      const points = S.pts.map((p) => ({ lat: p.lat, lon: p.lon }));
+      if (S.round) points.push(points[0]);
       const r = await api({ action: 'route', points, ...routeOpts() });
       if (id !== reqId) return;
       S.route = r;
@@ -273,7 +306,7 @@
     pins.clearLayers();
     S.pts.forEach((p, i) => {
       const m = L.marker([p.lat, p.lon], { icon: pinIcon(p, i), draggable: !S.locked, zIndexOffset: p.kind === 'shape' ? 0 : 500 }).addTo(pins);
-      m.on('dragend', () => { remember(); const ll = m.getLatLng(); p.lat = ll.lat; p.lon = ll.lng; p.name = ''; p.keep = false; reroute(); });
+      m.on('dragend', () => { remember(); const ll = m.getLatLng(); p.lat = ll.lat; p.lon = ll.lng; p.name = ''; p.keep = false; p.ok = false; reroute(); });
       m.on('click', () => {
         const el = document.createElement('div');
         el.innerHTML = `<b>${esc(pinName(p, i))}</b><div class="wrap">${i > 0 ? `<button class="sm" data-a="kind">${p.kind === 'shape' ? 'Make it a stop' : 'Just shape the route'}</button>` : ''}<button class="sm" data-a="del">Remove</button></div>`;
@@ -324,6 +357,9 @@
     $('edit').style.display = S.locked ? '' : 'none';
     $('round').checked = S.round; $('round').disabled = S.locked;
     $('twisty').value = String(S.twisty); $('avM').checked = S.avM; $('avT').checked = S.avT; $('avF').checked = S.avF;
+    { const n = S.locked ? 3 : S.route ? 2 : Math.min(S.pts.length, 1);
+      $('guide').style.display = (S.route && S.pts.length > 3) || S.locked ? 'none' : 'block';
+      ['g1', 'g2', 'g3'].forEach((g, k) => { const e = $(g); e.style.opacity = k < n ? .45 : 1; e.style.color = k === n ? 'var(--amber)' : ''; e.style.textDecoration = k < n ? 'line-through' : 'none'; }); }
     $('hint').textContent = S.pts.length === 0 ? 'Click the map to drop your start.' : S.pts.length === 1 ? 'Click the map again for where you want to ride to.' : 'Click the map to add a pin. Drag the orange line to reshape the route.';
     try { localStorage.setItem('tt.plan', snap()); } catch (e) {}
   }
@@ -433,11 +469,11 @@
     const id = ++reqId;
     busy(true, 'Finding you a loop…');
     try {
-      const r = await api({ action: 'loop', from: { lat: from.lat, lon: from.lon }, km, hours: byHours ? n : 0, seed, ...routeOpts() });
+      const r = await api({ action: 'loop', from: { lat: from.lat, lon: from.lon }, km, hours: byHours ? n : 0, seed, ...($('loopDir').value !== '' ? { heading: +$('loopDir').value } : {}), ...routeOpts() });
       if (id !== reqId) return;
       remember();
       S.locked = false; S.round = true;
-      S.pts = [{ lat: from.lat, lon: from.lon, kind: 'stop', name: from.name || '', keep: !!from.name }, ...r.shape.map((p) => ({ lat: p.lat, lon: p.lon, kind: 'shape', name: '' }))];
+      S.pts = [{ lat: from.lat, lon: from.lon, kind: 'stop', name: from.name || '', keep: !!from.name, ok: true }, ...r.shape.map((p) => ({ lat: p.lat, lon: p.lon, kind: 'shape', name: '', ok: true }))];
       S.route = { coords: r.coords, legs: r.legs, dist: r.dist, dur: r.dur };
       $('again').disabled = false;
       draw(); fit();
