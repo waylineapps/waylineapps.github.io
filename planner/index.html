@@ -669,6 +669,7 @@
     if (q.length < 3) { $('results').innerHTML = ''; return; }
     // A pasted map position (53.12345, -2.12345) becomes a pin straight away, no search needed.
     const mp = q.match(/^(-?\d{1,2}(?:\.\d+)?)\s*[,; ]\s*(-?\d{1,3}(?:\.\d+)?)$/);
+    let exact = null;
     if (mp && Math.abs(+mp[1]) <= 90 && Math.abs(+mp[2]) <= 180) {
       qId++;
       const p = { lat: +mp[1], lon: +mp[2], name: '', detail: '' }, box = $('results'); box.innerHTML = '';
@@ -676,7 +677,7 @@
       d.innerHTML = `<b>Map position ${p.lat.toFixed(5)}, ${p.lon.toFixed(5)}</b><span class="dim">Add it to the route</span>`;
       const pick = () => { $('q').value = ''; box.innerHTML = ''; addStop(p); map.setView([p.lat, p.lon], Math.max(map.getZoom(), 12)); };
       d.addEventListener('click', pick); d.addEventListener('keydown', (ev) => { if (ev.key === 'Enter') pick(); });
-      box.appendChild(d); return;
+      box.appendChild(d); exact = d; // the places near that spot are listed underneath as well
     }
     qTimer = setTimeout(async () => {
       const id = ++qId;
@@ -685,7 +686,8 @@
         const { places } = await api({ action: 'search', q, near: { lat: c.lat, lon: c.lng } });
         if (id !== qId) return;
         const box = $('results'); box.innerHTML = '';
-        if (!places.length) { box.innerHTML = '<div class="dim" style="padding:8px 10px">Nothing found. Try a postcode or a nearby town.</div>'; return; }
+        if (exact) box.appendChild(exact);
+        if (!places.length) { if (!exact) box.innerHTML = '<div class="dim" style="padding:8px 10px">Nothing found. Try a postcode or a nearby town.</div>'; return; }
         places.forEach((p) => {
           const d = document.createElement('div'); d.className = 'res'; d.tabIndex = 0;
           d.innerHTML = `<b>${esc(p.name)}</b><span class="dim">${esc(p.detail)}</span>`;
