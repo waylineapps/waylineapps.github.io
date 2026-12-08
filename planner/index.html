@@ -395,21 +395,21 @@
     const dur = S.route.dur > 0 ? S.route.dur : total / 16.7; // no riding time (an opened GPX): guess about 37 mph
     const mph = units !== 'km', grid = 'display:grid;grid-template-columns:46px 1fr 62px 50px 62px;gap:4px;align-items:center;padding:3px 0;font-size:13.5px';
     let rows = `<div class="dim" style="${grid};font-size:12px"><span></span><span></span><span></span><span>Rain</span><span>Gusts</span></div>`;
-    let wet = null, cold = null, gust = 0, missing = 0;
+    let wet = null, cold = null, gust = 0, missing = 0, wets = 0;
     pts.forEach((p, k) => {
       const t = t0 + (total ? (dur * p.d) / total : 0), h = hourly[k], i = h.time ? Math.round((t - h.time[0]) / 3600) : -1;
       const when = new Date(t * 1000).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
       const where = k === 0 ? 'Start' : k === pts.length - 1 ? 'Finish' : fmtDist(p.d) + (mph ? ' mi' : ' km');
       if (i < 0 || i >= h.time.length || h.temperature_2m?.[i] == null) { missing++; rows += `<div style="${grid}"><span class="dim">${when}</span><span>${where}</span><span class="dim">–</span><span></span><span></span></div>`; return; }
       const temp = Math.round(h.temperature_2m[i]), rain = Math.round(h.precipitation_probability?.[i] ?? 0), g = h.wind_gusts_10m?.[i] ?? 0, gv = Math.round(mph ? g / 1.609344 : g), ic = wxIcon(h.weather_code?.[i]);
-      if (rain >= 50 && !wet) wet = { when, where };
+      if (rain >= 50) { wets++; if (!wet) wet = { when, where }; }
       if (temp <= 3 && !cold) cold = { when, where };
       if (g > gust) gust = g;
       rows += `<div style="${grid}"><span class="dim">${when}</span><span>${where}</span><span>${ic} ${temp}°C</span><span style="color:${rain >= 50 ? 'var(--amber)' : 'var(--dim)'}">${rain}%</span><span style="color:${g >= 64 ? 'var(--amber)' : 'var(--dim)'}">${gv} ${mph ? 'mph' : 'km/h'}</span></div>`;
       L.marker([p.lat, p.lon], { interactive: false, keyboard: false, zIndexOffset: 300, icon: L.divIcon({ className: '', html: `<div style="background:#17191e;border:1px solid #2a2d35;border-radius:12px;padding:2px 6px;font:600 12px system-ui;color:#f2f2f2;white-space:nowrap;text-align:center">${ic} ${temp}°</div>`, iconSize: [56, 22], iconAnchor: [28, 40] }) }).addTo(wxLayer);
     });
     const say2 = [];
-    if (missing < pts.length) say2.push(wet ? `Rain likely around ${wet.when} (${wet.where === 'Start' ? 'at the start' : wet.where === 'Finish' ? 'at the finish' : 'about ' + wet.where + ' in'}).` : 'Looks dry all the way.');
+    if (missing < pts.length) say2.push(wet && wets === pts.length - missing && wets > 1 ? 'Rain likely all the way.' : wet && wets > 1 && wets * 2 >= pts.length - missing ? 'Rain likely for most of the ride.' : wet ? `Rain likely around ${wet.when} (${wet.where === 'Start' ? 'at the start' : wet.where === 'Finish' ? 'at the finish' : 'about ' + wet.where + ' in'}).` : 'Looks dry all the way.');
     if (gust >= 64) say2.push(`Strong gusts, up to ${Math.round(mph ? gust / 1.609344 : gust)} ${mph ? 'mph' : 'km/h'}.`);
     if (cold) say2.push(`Near freezing around ${cold.when}, watch for ice.`);
     if (missing) say2.push('The forecast only reaches about a week ahead.');
@@ -639,6 +639,7 @@
       S.route = { coords: r.coords, legs: r.legs, dist: r.dist, dur: r.dur };
       $('again').disabled = false;
       draw(); fit();
+      if (typeof r.turned === 'number') { const way = (h) => ['north', 'north east', 'east', 'south east', 'south', 'south west', 'west', 'north west'][Math.round(h / 45) % 8]; say(`Not enough road to the ${way(+$('loopDir').value)} for a loop that long, so this one swings round to the ${way(r.turned)}.`); }
     } catch (e) { if (id === reqId) say(e.message); } finally { busy(false); }
   }
   $('here').addEventListener('click', () => {
