@@ -271,16 +271,46 @@
   let bywaysOn = false, bywayTimer = 0, bywayId = 0, bywayBox = '';
   const BYWAY_WARN = "We can't guarantee this lane is open or passable. Check for closures, signs and local traffic orders before you ride it.";
   function bywayNote(t) { const n = $('bywayNote'); n.style.display = t ? 'block' : 'none'; n.textContent = t || ''; }
+  // Our own copy of the byways lives beside this page (byways/*.json, made by "Build byways map").
+  // If it isn't there, the page falls back to asking the free OpenStreetMap servers, which are often busy.
+  let bywayIndex, bywayTiles = new Map();
+  function bywayDraw(list) {
+    bywayLayer.clearLayers();
+    list.forEach((w) => {
+      const el = document.createElement('div'); el.style.maxWidth = '240px';
+      el.innerHTML = `<b>${esc(w.n || 'Byway')}</b><div style="font-size:12.5px;margin-top:4px">${w.b ? 'Marked on OpenStreetMap as a byway open to all traffic.' : 'Marked on OpenStreetMap as an unsurfaced public road.'}${w.c ? ' <b>Also marked as closed to motor vehicles.</b>' : ''}${w.s ? ' Surface: ' + esc(w.s) + '.' : ''}<br><br>${BYWAY_WARN}</div>`;
+      L.polyline(w.g, { color: w.c ? '#e5484d' : '#2bb673', weight: 5, opacity: .9, dashArray: '2 8', lineCap: 'round', bubblingMouseEvents: false }).bindPopup(el).addTo(bywayLayer);
+    });
+    bywayNote(list.length ? `${list.length} byway${list.length > 1 ? 's' : ''} shown as dotted green lines. Click one for details, then drag your route onto it. ${BYWAY_WARN}` : 'No byways marked on the map around here.');
+  }
+  async function bywayOwn(b, id) {
+    if (bywayIndex === undefined) {
+      try { const r = await fetch('byways/index.json'); const j = r.ok ? await r.json() : null; bywayIndex = j && Array.isArray(j.tiles) ? j : null; } catch (e) { bywayIndex = null; }
+    }
+    if (!bywayIndex) return false;
+    const c = bywayIndex.cell || 0.5, have = new Set(bywayIndex.tiles), keys = [];
+    for (let la = Math.floor(b.getSouth() / c); la <= Math.floor(b.getNorth() / c); la++)
+      for (let lo = Math.floor(b.getWest() / c); lo <= Math.floor(b.getEast() / c); lo++) { const k = la + '_' + lo; if (have.has(k)) keys.push(k); }
+    await Promise.all(keys.filter((k) => !bywayTiles.has(k)).map(async (k) => {
+      try { const r = await fetch('byways/' + k + '.json'); if (r.ok) bywayTiles.set(k, await r.json()); } catch (e) { /* tried again on the next move */ }
+    }));
+    if (id !== bywayId || !bywaysOn) return true;
+    const list = [];
+    keys.forEach((k) => (bywayTiles.get(k) || []).forEach((w) => { if (list.length < 2500 && w.g.some((q) => b.contains(q))) list.push(w); }));
+    bywayDraw(list);
+    return true;
+  }
   async function bywayLoad() {
     if (!bywaysOn) return;
     if (map.getZoom() < 11) { bywayLayer.clearLayers(); bywayBox = ''; return bywayNote('Zoom in closer to see the byways.'); }
     const b = map.getBounds().pad(0.15), box = [b.getSouth(), b.getWest(), b.getNorth(), b.getEast()].map((x) => x.toFixed(3)).join(',');
     if (box === bywayBox) return;
     const id = ++bywayId;
-    bywayNote('Looking for byways…');
+    if (bywayIndex === undefined || bywayIndex === null) bywayNote('Looking for byways…');
+    if (await bywayOwn(b, id)) { if (id === bywayId) bywayBox = box; return; }
+    if (id !== bywayId || !bywaysOn) return;
     const q = `[out:json][timeout:25];(way["designation"="byway_open_to_all_traffic"](${box});way["highway"~"^(track|byway)$"]["designation"~"^(unclassified_county_road|unclassified_highway|public_road)$"](${box}););out geom 600;`;
     try {
-      // The free byway servers are often full, so try each in turn and take the first good answer.
       let els = null;
       for (const host of ['https://overpass.openstreetmap.fr/api/interpreter', 'https://overpass-api.de/api/interpreter', 'https://maps.mail.ru/osm/tools/overpass/api/interpreter']) {
         const stop = new AbortController(), timer = setTimeout(() => stop.abort(), 20000);
@@ -293,17 +323,12 @@
       }
       if (!els) throw new Error('busy');
       if (id !== bywayId || !bywaysOn) return;
-      bywayLayer.clearLayers(); bywayBox = box;
-      els.forEach((w) => {
-        if (!w.geometry || w.geometry.length < 2) return;
-        const t = w.tags || {}, boat = t.designation === 'byway_open_to_all_traffic';
-        const el = document.createElement('div'); el.style.maxWidth = '240px';
-        const closed = /^(no|private)$/.test(t.motor_vehicle || t.vehicle || t.access || '');
-        el.innerHTML = `<b>${esc(t.name || t.ref || t.prow_ref || 'Byway')}</b><div style="font-size:12.5px;margin-top:4px">${boat ? 'Marked on OpenStreetMap as a byway open to all traffic.' : 'Marked on OpenStreetMap as an unsurfaced public road.'}${closed ? ' <b>Also marked as closed to motor vehicles.</b>' : ''}${t.surface ? ' Surface: ' + esc(t.surface) + '.' : ''}<br><br>${BYWAY_WARN}</div>`;
-        L.polyline(w.geometry.map((g) => [g.lat, g.lon]), { color: closed ? '#e5484d' : '#2bb673', weight: 5, opacity: .9, dashArray: '2 8', lineCap: 'round', bubblingMouseEvents: false }).bindPopup(el).addTo(bywayLayer);
-      });
-      bywayNote(els.length ? `${els.length} byway${els.length > 1 ? 's' : ''} shown as dotted green lines. Click one for details, then drag your route onto it. ${BYWAY_WARN}` : 'No byways marked on the map around here.');
-    } catch (e) { if (id === bywayId) bywayNote("The byway map is busy just now. Press the button again in a minute."); }
+      bywayBox = box;
+      bywayDraw(els.filter((w) => w.geometry && w.geometry.length > 1).map((w) => {
+        const t = w.tags || {};
+        return { n: t.name || t.ref || t.prow_ref || '', b: t.designation === 'byway_open_to_all_traffic' ? 1 : 0, c: /^(no|private)$/.test(t.motor_vehicle || t.vehicle || t.access || '') ? 1 : 0, s: t.surface || '', g: w.geometry.map((g) => [g.lat, g.lon]) };
+      }));
+    } catch (e) { if (id === bywayId) bywayNote('The byway map is busy just now. Press the button again in a minute.'); }
   }
   $('byways').addEventListener('click', () => {
     bywaysOn = !bywaysOn; $('byways').textContent = bywaysOn ? 'Hide byways' : 'Show byways (green lanes)';
