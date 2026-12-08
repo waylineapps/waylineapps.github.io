@@ -570,11 +570,21 @@
       poiLayer.clearLayers(); setPoi(k);
       if (!places.length) return say(at ? 'No fuel found near there. Try the Fuel button to look along the whole route, or set the fuel kind to Any.' : 'Nothing like that found near your route.');
       const icon = CATS.find((x) => x[0] === k)[1];
+      // How far each place is from the line, so the one nearest your route stands out.
+      const rc = S.route?.coords ?? [], rs = Math.max(1, Math.floor(rc.length / 1500));
+      const off = (p) => { let d = Infinity; for (let i = 0; i < rc.length; i += rs) { const x = hav(rc[i], [p.lat, p.lon]); if (x < d) d = x; } return d; };
+      places.forEach((p) => { p.off = rc.length ? off(p) : Infinity; });
+      const near = places.reduce((a, p) => (p.off < (a ? a.off : Infinity) ? p : a), null);
+      const offWords = (d) => !isFinite(d) ? '' : d < 80 ? 'On your route' : `About ${d < 950 ? Math.round(d / 50) * 50 + ' m' : fmtDist(d) + (units === 'km' ? ' km' : ' miles')} off your route`;
+      let openNear = null;
       places.forEach((p) => {
-        const m = L.marker([p.lat, p.lon], { icon: L.divIcon({ className: '', html: `<div class="poi" style="width:28px;height:28px">${icon}</div>`, iconSize: [28, 28], iconAnchor: [14, 14] }) }).addTo(poiLayer);
+        const best = p === near && places.length > 1;
+        const sz = best ? 34 : 28;
+        const m = L.marker([p.lat, p.lon], { zIndexOffset: best ? 500 : 0, icon: L.divIcon({ className: '', html: `<div class="poi" style="width:${sz}px;height:${sz}px${best ? ';border-color:var(--green);border-width:3px' : ''}">${icon}</div>`, iconSize: [sz, sz], iconAnchor: [sz / 2, sz / 2] }) }).addTo(poiLayer);
+        if (best) openNear = () => m.fire('click');
         m.on('click', () => {
           const el = document.createElement('div');
-          el.innerHTML = `<b>${esc(p.name)}</b><span class="dim">${esc(p.detail)}</span><div class="wrap"><button class="sm">Add as a stop</button></div>`;
+          el.innerHTML = `<b>${esc(p.name)}</b><span class="dim">${esc(p.detail)}</span>${isFinite(p.off) ? `<span class="dim" style="display:block${best ? ';color:var(--green)' : ''}">${best ? 'Closest to your route. ' : ''}${offWords(p.off)}</span>` : ''}<div class="wrap"><button class="sm">Add as a stop</button></div>`;
           el.querySelector('button').addEventListener('click', () => {
             map.closePopup();
             if (S.locked) return say('This route came from a GPX file. Press "Edit this route" to change it.');
@@ -587,6 +597,8 @@
           L.popup({ offset: [0, -8] }).setLatLng([p.lat, p.lon]).setContent(el).openOn(map);
         });
       });
+      // Looking for fuel near the fill-up point: open the one closest to the route straight away.
+      if (at && openNear) openNear();
     } catch (e) { say(e.message); } finally { busy(false); }
   }
 
