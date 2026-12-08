@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Route planner · Tarmac &amp; Trail</title>
+<title>Tarmac &amp; Trail Route Planner</title>
 <meta name="robots" content="noindex">
 <meta name="description" content="Plan a motorbike ride on the big screen, then send it to your phone. Twisty roads, random loops, fuel and café stops.">
 <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
@@ -77,10 +77,10 @@
 <body>
 <div id="side">
   <div class="row">
-    <h1>Route planner</h1>
+    <h1>Tarmac &amp; Trail<br>Route Planner</h1>
     <select id="units" class="fix" style="width:auto" aria-label="Units"><option value="mi">Miles</option><option value="km">Kilometres</option></select>
   </div>
-  <p class="dim" style="margin:6px 0 0">Plan a ride on the big screen, then send it to <b>Tarmac &amp; Trail</b> on your phone.</p>
+  <p class="dim" style="margin:6px 0 0">The companion to the <b>Tarmac &amp; Trail</b> app. Plan a ride on the big screen, then send it to your phone.</p>
 
   <div class="box" id="guide" style="margin-top:12px;border-color:var(--amber)">
     <b style="color:var(--amber)">How to plan a ride</b>
@@ -155,6 +155,10 @@
       <span style="flex:1;white-space:nowrap">A full tank does</span>
       <input type="number" id="range" min="20" step="5" placeholder="e.g. 150" style="width:96px" aria-label="Tank range">
       <span class="dim" id="rangeU">miles</span>
+    </div>
+    <div class="row" style="align-items:center;margin-top:8px">
+      <span style="flex:1;white-space:nowrap">I fill up with</span>
+      <select id="fuelType" style="width:auto" aria-label="Kind of fuel"><option value="">Any fuel</option><option value="petrol">Petrol</option><option value="diesel">Diesel</option></select>
     </div>
     <p class="dim" id="fuelMsg" style="margin:8px 0 0">Type how far a full tank takes you and the planner warns you where you'd run low.</p>
     <button id="fuelFind" style="width:100%;margin-top:8px;display:none">Show fuel near there</button>
@@ -422,6 +426,8 @@
   /** Where a new pin belongs so the route order stays sensible: after the pin that ends the leg nearest to it. */
   function insertIndex(lat, lon) {
     const r = S.route; if (!r || !r.coords.length) return S.pts.length;
+    // If the line on screen is older than the pins (a new route is still being worked out), don't guess: add at the end.
+    if (r.legs.length !== S.pts.length - (S.round ? 0 : 1)) return S.pts.length;
     let best = 0, bd = Infinity;
     for (let k = 0; k < r.coords.length; k++) { const d = hav(r.coords[k], [lat, lon]); if (d < bd) { bd = d; best = k; } }
     let leg = r.legs.findIndex((e) => e >= best); if (leg < 0) leg = r.legs.length - 1;
@@ -538,6 +544,8 @@
   });
   $('range').value = localStorage.getItem('tt.range') || '';
   $('range').addEventListener('input', () => { try { localStorage.setItem('tt.range', $('range').value); } catch (e) {} fuelCheck(); });
+  $('fuelType').value = localStorage.getItem('tt.fuel') || '';
+  $('fuelType').addEventListener('change', () => { try { localStorage.setItem('tt.fuel', $('fuelType').value); } catch (e) {} if (poiKind === 'fuel') showPois('fuel'); });
   $('fuelFind').addEventListener('click', () => { if (fuelAt) showPois('fuel', fuelAt); });
   $('loop').addEventListener('click', makeLoop);
   $('again').addEventListener('click', () => { seed = (seed % 90000) + 1 + Math.floor(Math.random() * 500); makeLoop(); });
@@ -558,9 +566,9 @@
     if (at) map.setView(at, Math.max(map.getZoom(), 11));
     busy(true, 'Looking for places…');
     try {
-      const { places } = await api({ action: 'pois', kind: k, route: thin.length > 1 ? thin : undefined, near: { lat: ctr.lat, lon: ctr.lng } });
+      const { places } = await api({ action: 'pois', kind: k, route: thin.length > 1 ? thin : undefined, near: { lat: ctr.lat, lon: ctr.lng }, fuel: k === 'fuel' ? $('fuelType').value || undefined : undefined });
       poiLayer.clearLayers(); setPoi(k);
-      if (!places.length) return say(at ? 'No fuel found near there. Try the Fuel button to look along the whole route.' : 'Nothing like that found near your route.');
+      if (!places.length) return say(at ? 'No fuel found near there. Try the Fuel button to look along the whole route, or set the fuel kind to Any.' : 'Nothing like that found near your route.');
       const icon = CATS.find((x) => x[0] === k)[1];
       places.forEach((p) => {
         const m = L.marker([p.lat, p.lon], { icon: L.divIcon({ className: '', html: `<div class="poi" style="width:28px;height:28px">${icon}</div>`, iconSize: [28, 28], iconAnchor: [14, 14] }) }).addTo(poiLayer);
