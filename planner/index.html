@@ -114,7 +114,7 @@
   </div>
   <div id="stats" style="display:none">
     <div class="box"><b id="dist">0</b><span class="dim" id="distU">miles</span></div>
-    <div class="box"><b id="time">0</b><span class="dim">riding time</span></div>
+    <div class="box"><b id="time">0</b><span class="dim" id="timeL">riding time</span></div>
   </div>
   <div class="box" id="hills" style="display:none;margin-top:8px">
     <div style="display:flex;justify-content:space-between;align-items:baseline"><span class="dim">Hills</span><span class="dim" id="climb"></span></div>
@@ -136,8 +136,19 @@
     <button class="sm" id="edit" style="display:none">Edit this route</button>
   </div>
 
-  <h2>Kind of road</h2>
+  <h2>How are you travelling</h2>
   <div class="box">
+    <select id="mode" aria-label="How are you travelling">
+      <option value="drive">Motorbike or car</option>
+      <option value="cycle">Cycling</option>
+      <option value="mtb">Mountain biking (tracks and bridleways)</option>
+      <option value="walk">Walking, hiking or jogging</option>
+    </select>
+    <p class="dim" id="modeNote" style="margin:8px 0 0;display:none"></p>
+  </div>
+
+  <h2 id="roadH">Kind of road</h2>
+  <div class="box" id="roadBox">
     <select id="twisty" aria-label="Kind of road">
       <option value="0">Quickest way</option>
       <option value="1">Twisty roads</option>
@@ -171,8 +182,8 @@
     </div>
   </div>
 
-  <h2>Fuel range</h2>
-  <div class="box">
+  <h2 id="fuelH">Fuel range</h2>
+  <div class="box" id="fuelBox">
     <div class="row" style="align-items:center">
       <span style="flex:1;white-space:nowrap">A full tank does</span>
       <input type="number" id="range" min="20" step="5" placeholder="e.g. 150" style="width:96px" aria-label="Tank range">
@@ -237,7 +248,7 @@
 
   // ---- state ----
   // pts: the pins, in riding order. kind 'stop' = a place you ride to (numbered); 'shape' = a silent pin that only bends the route.
-  let S = { pts: [], round: false, twisty: 0, avM: false, avT: false, avF: false, route: null, locked: false };
+  let S = { pts: [], round: false, mode: 'drive', twisty: 0, avM: false, avT: false, avF: false, route: null, locked: false };
   let undo = [];
   let units = localStorage.getItem('tt.units') === 'km' ? 'km' : 'mi';
   let seed = Math.floor(Math.random() * 90000) + 1;
@@ -289,7 +300,7 @@
     if (!r.ok) throw new Error(j.error || 'The planner had a problem (' + r.status + '). Try again.');
     return j;
   }
-  const routeOpts = () => ({ twisty: S.twisty, avoid: { motorways: S.avM, tolls: S.avT, ferries: S.avF } });
+  const routeOpts = () => ({ mode: S.mode || 'drive', twisty: S.twisty, avoid: { motorways: S.avM, tolls: S.avT, ferries: S.avF } });
 
   // ---- routing ----
   async function reroute() {
@@ -300,7 +311,8 @@
     busy(true);
     try {
       // Pins dropped by hand are checked once: nudged onto the nearest road, or left out if there isn't one (the sea).
-      const fresh = S.pts.filter((p) => !p.ok && !p.keep).slice(0, 8);
+      // (Only for roads: a walker's or mountain biker's pin belongs on the path, not the nearest road.)
+      const fresh = (S.mode || 'drive') !== 'drive' ? [] : S.pts.filter((p) => !p.ok && !p.keep).slice(0, 8);
       if (fresh.length) {
         try {
           const sn = (await api({ action: 'snap', points: fresh.map((p) => ({ lat: p.lat, lon: p.lon })) })).points || [];
@@ -404,7 +416,7 @@
     wxLayer.clearLayers();
     if (!wxData || !S.route) { $('wx').style.display = 'none'; return; }
     const { pts, total, hourly } = wxData, t0 = wxStart();
-    const dur = S.route.dur > 0 ? S.route.dur : total / 16.7; // no riding time (an opened GPX): guess about 37 mph
+    const dur = S.route.dur > 0 ? S.route.dur : total / ({ walk: 1.25, cycle: 5, mtb: 3.6 }[S.mode] || 16.7); // no riding time (an opened GPX): guess about 37 mph
     const mph = units !== 'km', grid = 'display:grid;grid-template-columns:46px 1fr 62px 50px 62px;gap:4px;align-items:center;padding:3px 0;font-size:13.5px';
     let rows = `<div class="dim" style="${grid};font-size:12px"><span></span><span></span><span></span><span>Rain</span><span>Gusts</span></div>`;
     let wet = null, cold = null, gust = 0, missing = 0, wets = 0;
@@ -472,12 +484,12 @@
     $('sheet').innerHTML = `
       <h1>${esc($('name').value.trim() || 'Ride sheet')}</h1>
       <div>${esc(day)}${kinds ? ' · ' + esc(kinds) : ''}</div>
-      <div class="facts"><span><b>${fmtDist(dist)}</b>${u}</span>${dur ? `<span><b>${fmtTime(dur)}</b> riding</span><span>Setting off <b>${clock(0)}</b></span><span>Back about <b>${clock(dur)}</b> plus stops</span>` : ''}</div>
+      <div class="facts"><span><b>${fmtDist(dist)}</b>${u}</span>${dur ? `<span><b>${fmtTime(dur)}</b> ${S.mode === 'walk' ? 'walking' : 'riding'}</span><span>Setting off <b>${clock(0)}</b></span><span>Back about <b>${clock(dur)}</b> plus stops</span>` : ''}</div>
       <svg viewBox="0 0 ${W} ${H}" style="width:100%;max-height:78mm;display:block;border:1px solid #999;border-radius:6px;margin-top:6px"><path d="${d}" fill="none" stroke="#000" stroke-width="3" stroke-linejoin="round" stroke-linecap="round"/>${dots}<text x="${W - 16}" y="26" text-anchor="middle" font-size="14" font-weight="700" font-family="system-ui">N</text><path d="M${W - 16},32v22M${W - 21},39l5,-7l5,7" fill="none" stroke="#000" stroke-width="1.5"/></svg>
       <div class="keep"><h3>Stops and shaping pins</h3><table><tr><th></th><th>Where</th><th>Map position</th><th>From the start</th><th>${dur ? 'Riding time' : ''}</th><th>${dur ? 'Clock' : ''}</th></tr>${table}</table></div>
       ${fuel}${hills}${wx}
       <div class="keep" style="break-before:page;page-break-before:always;padding-top:12mm"><h3>Notes</h3><div class="lines">${"<div></div>".repeat(14)}</div></div>
-      <p style="margin-top:10px;font-size:11.5px">Planned with the Tarmac &amp; Trail Route Planner, tarmacandtrail.app/planner. Times are riding time only, so add your stops. Check the forecast again before you set off.</p>`;
+      <p style="margin-top:10px;font-size:11.5px">Planned with the Tarmac &amp; Trail Route Planner, tarmacandtrail.app/planner. Times are ${S.mode === 'walk' ? 'walking' : 'riding'} time only, so add your stops. Check the forecast again before you set off.</p>`;
     return true;
   }
   $('print').addEventListener('click', () => { if (buildSheet()) window.print(); });
@@ -607,6 +619,12 @@
     $('undo').disabled = !undo.length; $('clear').disabled = !S.pts.length && !has; $('reverse').disabled = S.pts.length < 2 || S.locked;
     $('edit').style.display = S.locked ? '' : 'none';
     $('round').checked = S.round; $('round').disabled = S.locked;
+    { const m = S.mode || 'drive', road = m === 'drive';
+      $('mode').value = m; $('timeL').textContent = m === 'walk' ? 'walking time' : 'riding time';
+      ['roadH', 'roadBox', 'fuelH', 'fuelBox'].forEach((x) => { $(x).style.display = road ? '' : 'none'; });
+      $('loopDir').style.display = road ? '' : 'none';
+      const note = { cycle: 'Uses cycle paths and quiet roads. Times are for a steady pedal. Loops go up to 60 miles.', mtb: 'Uses tracks, bridleways and lanes. Check a track is open to bikes before you rely on it. Loops go up to 60 miles.', walk: 'Uses footpaths and trails. Times are at walking pace, so a jog will be quicker. Loops go up to 60 miles.' }[m];
+      $('modeNote').style.display = note ? 'block' : 'none'; $('modeNote').textContent = note || ''; }
     $('twisty').value = String(S.twisty); $('avM').checked = S.avM; $('avT').checked = S.avT; $('avF').checked = S.avF;
     { const n = S.locked ? 3 : S.route ? 2 : Math.min(S.pts.length, 1);
       $('guide').style.display = (S.route && S.pts.length > 3) || S.locked ? 'none' : 'block';
@@ -688,7 +706,9 @@
         const box = $('results'); box.innerHTML = '';
         if (exact) box.appendChild(exact);
         if (!places.length) { if (!exact) box.innerHTML = '<div class="dim" style="padding:8px 10px">Nothing found. Try a postcode or a nearby town.</div>'; return; }
+        const seen = new Set();
         places.forEach((p) => {
+          const key = (p.name + '|' + p.detail).toLowerCase(); if (seen.has(key)) return; seen.add(key); // the same place can come back twice
           const d = document.createElement('div'); d.className = 'res'; d.tabIndex = 0;
           d.innerHTML = `<b>${esc(p.name)}</b><span class="dim">${esc(p.detail)}</span>`;
           const pick = () => { $('q').value = ''; box.innerHTML = ''; addStop(p); map.setView([p.lat, p.lon], Math.max(map.getZoom(), 12)); };
@@ -702,6 +722,7 @@
 
   // ---- options ----
   const optChange = (fn) => () => { remember(); fn(); reroute(); };
+  $('mode').addEventListener('change', optChange(() => { S.mode = $('mode').value; S.pts.forEach((p) => { if (!p.keep) p.ok = S.mode !== 'drive' ? true : false; }); }));
   $('twisty').addEventListener('change', optChange(() => { S.twisty = +$('twisty').value; }));
   $('avM').addEventListener('change', optChange(() => { S.avM = $('avM').checked; }));
   $('avT').addEventListener('change', optChange(() => { S.avT = $('avT').checked; }));
@@ -735,7 +756,7 @@
     let from = S.pts[0] && !S.locked ? S.pts[0] : null;
     if (!from) { const c = map.getCenter(); if (map.getZoom() < 9) return say('Zoom in to where you want to start, or search for a place, then try again.'); from = { lat: c.lat, lon: c.lng, kind: 'stop', name: '' }; }
     const byHours = $('loopBy').value === 'h';
-    const km = byHours ? n * 50 : units === 'km' ? n : n * 1.609344;
+    const km = byHours ? n * ({ walk: 4.5, cycle: 18, mtb: 13 }[S.mode] || 50) : units === 'km' ? n : n * 1.609344;
     const id = ++reqId;
     busy(true, 'Finding you a loop…');
     try {
