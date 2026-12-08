@@ -149,6 +149,17 @@
     </div>
   </div>
 
+  <h2>Fuel range</h2>
+  <div class="box">
+    <div class="row" style="align-items:center">
+      <span style="flex:1;white-space:nowrap">A full tank does</span>
+      <input type="number" id="range" min="20" step="5" placeholder="e.g. 150" style="width:96px" aria-label="Tank range">
+      <span class="dim" id="rangeU">miles</span>
+    </div>
+    <p class="dim" id="fuelMsg" style="margin:8px 0 0">Type how far a full tank takes you and the planner warns you where you'd run low.</p>
+    <button id="fuelFind" style="width:100%;margin-top:8px;display:none">Show fuel near there</button>
+  </div>
+
   <h2>Stops along the way</h2>
   <div class="wrap" id="cats"></div>
   <p class="dim" style="margin:8px 0 0">Shows places a short detour from your route. Click one on the map to add it as a stop.</p>
@@ -211,6 +222,8 @@
   const line = L.polyline([], { color: '#f5b014', weight: 5, opacity: 0.95, bubblingMouseEvents: false }).addTo(map);
   const pins = L.layerGroup().addTo(map);
   const poiLayer = L.layerGroup().addTo(map);
+  const fuelLayer = L.layerGroup().addTo(map);
+  let fuelAt = null;
 
   // ---- helpers ----
   function hav(a, b) {
@@ -290,6 +303,33 @@
     draw();
   }
 
+  // ---- fuel range: where would a full tank run low? ----
+  function fuelCheck() {
+    fuelLayer.clearLayers(); fuelAt = null;
+    const msg = $('fuelMsg'), btn = $('fuelFind');
+    $('rangeU').textContent = units === 'km' ? 'km' : 'miles';
+    btn.style.display = 'none'; msg.style.color = '';
+    const n = parseFloat($('range').value), c = S.route?.coords ?? [];
+    if (!(n >= 20)) { msg.textContent = "Type how far a full tank takes you and the planner warns you where you'd run low."; return; }
+    if (c.length < 2) { msg.textContent = 'Plan a route and the planner checks it against your tank.'; return; }
+    const range = n * (units === 'km' ? 1000 : 1609.344);
+    const cum = [0]; for (let i = 1; i < c.length; i++) cum.push(cum[i - 1] + hav(c[i - 1], c[i]));
+    const k = S.route.dist > 0 && cum[cum.length - 1] > 0 ? S.route.dist / cum[cum.length - 1] : 1; // match the road distance shown
+    const total = cum[cum.length - 1] * k;
+    const fills = S.locked ? [] : S.pts.map((p, i) => (p.fuel && i > 0 ? (S.route.legs[i - 1] ?? -1) : -1)).filter((i) => i > 0 && i < c.length).map((i) => cum[i] * k).sort((a, b) => a - b);
+    let last = 0, worst = 0, low = -1;
+    for (const d of [...fills, total]) { const gap = d - last; if (gap > worst) worst = gap; if (low < 0 && gap > range * 0.9) low = last + range * 0.85; last = d; }
+    if (low < 0) { msg.textContent = `Fuel's fine. The longest stretch without a fill-up is ${fmtDist(worst)} ${units === 'km' ? 'km' : 'miles'}.`; msg.style.color = 'var(--green)'; return; }
+    let i = cum.findIndex((x) => x * k >= low); if (i < 0) i = c.length - 1;
+    fuelAt = c[i];
+    const u = units === 'km' ? 'km' : 'miles', mark = units === 'km' ? 'km' : 'mile';
+    msg.textContent = `${fmtDist(worst)} ${u} without fuel is too far on a ${n} ${mark} tank. Fill up by about ${mark} ${fmtDist(low)}, marked on the map.`;
+    msg.style.color = 'var(--amber)';
+    btn.style.display = 'block';
+    L.marker(fuelAt, { zIndexOffset: 800, interactive: true, icon: L.divIcon({ className: '', html: '<div style="background:#e5484d;color:#fff;border:2px solid #fff;border-radius:14px;padding:3px 8px;font:700 12px system-ui;white-space:nowrap;box-shadow:0 1px 4px #0008;transform:translate(-50%,-130%);display:inline-block">⛽ Fill up by here</div>', iconSize: [0, 0] }) })
+      .on('click', () => showPois('fuel', fuelAt)).addTo(fuelLayer);
+  }
+
   // ---- drawing ----
   function pinIcon(p, i) {
     if (p.kind === 'shape') return L.divIcon({ className: '', html: '<div class="pin sh" style="width:16px;height:16px"></div>', iconSize: [16, 16], iconAnchor: [8, 8] });
@@ -364,6 +404,7 @@
     { const n = S.locked ? 3 : S.route ? 2 : Math.min(S.pts.length, 1);
       $('guide').style.display = (S.route && S.pts.length > 3) || S.locked ? 'none' : 'block';
       ['g1', 'g2', 'g3'].forEach((g, k) => { const e = $(g); e.style.opacity = k < n ? .45 : 1; e.style.color = k === n ? 'var(--amber)' : ''; e.style.textDecoration = k < n ? 'line-through' : 'none'; }); }
+    fuelCheck();
     $('hint').textContent = S.pts.length === 0 ? 'Click the map to drop your start.' : S.pts.length === 1 ? 'Click the map again for where you want to ride to.' : 'Click the map to add a pin. Drag the orange line to reshape the route.';
     try { localStorage.setItem('tt.plan', snap()); } catch (e) {}
   }
@@ -495,6 +536,9 @@
       reroute();
     }, () => { busy(false); say('Couldn\'t get your location. Allow it in the browser, or search for your town instead.'); }, { enableHighAccuracy: false, timeout: 10000, maximumAge: 600000 });
   });
+  $('range').value = localStorage.getItem('tt.range') || '';
+  $('range').addEventListener('input', () => { try { localStorage.setItem('tt.range', $('range').value); } catch (e) {} fuelCheck(); });
+  $('fuelFind').addEventListener('click', () => { if (fuelAt) showPois('fuel', fuelAt); });
   $('loop').addEventListener('click', makeLoop);
   $('again').addEventListener('click', () => { seed = (seed % 90000) + 1 + Math.floor(Math.random() * 500); makeLoop(); });
 
@@ -505,17 +549,18 @@
     $('cats').appendChild(b);
   });
   function setPoi(k) { poiKind = k; [...$('cats').children].forEach((b) => b.classList.toggle('on', b.dataset.k === k)); }
-  async function showPois(k) {
+  async function showPois(k, at) {
     say('');
-    const c = S.route?.coords ?? [];
+    const c = at ? [] : S.route?.coords ?? [];
     const step = Math.max(1, Math.ceil(c.length / 200));
     const thin = c.filter((_, i) => i % step === 0 || i === c.length - 1);
-    const ctr = map.getCenter();
+    const ctr = at ? { lat: at[0], lng: at[1] } : map.getCenter();
+    if (at) map.setView(at, Math.max(map.getZoom(), 11));
     busy(true, 'Looking for places…');
     try {
       const { places } = await api({ action: 'pois', kind: k, route: thin.length > 1 ? thin : undefined, near: { lat: ctr.lat, lon: ctr.lng } });
       poiLayer.clearLayers(); setPoi(k);
-      if (!places.length) return say('Nothing like that found near your route.');
+      if (!places.length) return say(at ? 'No fuel found near there. Try the Fuel button to look along the whole route.' : 'Nothing like that found near your route.');
       const icon = CATS.find((x) => x[0] === k)[1];
       places.forEach((p) => {
         const m = L.marker([p.lat, p.lon], { icon: L.divIcon({ className: '', html: `<div class="poi" style="width:28px;height:28px">${icon}</div>`, iconSize: [28, 28], iconAnchor: [14, 14] }) }).addTo(poiLayer);
@@ -527,7 +572,7 @@
             if (S.locked) return say('This route came from a GPX file. Press "Edit this route" to change it.');
             if (tooMany()) return;
             remember();
-            const pin = { lat: p.lat, lon: p.lon, kind: 'stop', name: p.name, keep: true };
+            const pin = { lat: p.lat, lon: p.lon, kind: 'stop', name: p.name, keep: true, fuel: k === 'fuel' };
             if (S.pts.length < 2) S.pts.push(pin); else S.pts.splice(insertIndex(p.lat, p.lon), 0, pin);
             reroute();
           });
