@@ -106,6 +106,18 @@
     <div class="box"><b id="dist">0</b><span class="dim" id="distU">miles</span></div>
     <div class="box"><b id="time">0</b><span class="dim">riding time</span></div>
   </div>
+  <div class="box" id="hills" style="display:none;margin-top:8px">
+    <div style="display:flex;justify-content:space-between;align-items:baseline"><span class="dim">Hills</span><span class="dim" id="climb"></span></div>
+    <svg id="hillSvg" viewBox="0 0 300 70" preserveAspectRatio="none" style="width:100%;height:70px;display:block;margin-top:4px" aria-label="Height along the route"></svg>
+    <div style="display:flex;justify-content:space-between"><span class="dim">Start</span><span class="dim" id="hillTop"></span><span class="dim">Finish</span></div>
+  </div>
+  <div class="box" id="wx" style="display:none;margin-top:8px">
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:6px"><span class="dim">Weather on the way</span>
+      <span style="display:flex;gap:6px"><select id="wxDay" style="width:auto;padding:6px 8px" aria-label="Day you set off"></select><select id="wxHour" style="width:auto;padding:6px 8px" aria-label="Time you set off"></select></span></div>
+    <div id="wxRows" style="margin-top:6px"></div>
+    <p class="dim" id="wxSum" style="margin:6px 0 0"></p>
+    <p class="dim" style="margin:4px 0 0;font-size:11.5px">Forecast for the time you would reach each spot. From Open-Meteo.</p>
+  </div>
   <div id="msg" role="alert"></div>
   <div class="wrap" style="margin-top:10px">
     <button class="sm" id="undo" disabled>Undo</button>
@@ -307,6 +319,105 @@
     draw();
   }
 
+  // ---- hills: height along the route, asked for once the route has settled ----
+  let hillKey = '', hillTimer = null;
+  function hillCheck() {
+    const c = S.route?.coords ?? [];
+    if (c.length < 2) { hillKey = ''; clearTimeout(hillTimer); $('hills').style.display = 'none'; return; }
+    const key = c.length + ':' + c[0].join(',') + ':' + c[Math.floor(c.length / 2)].join(',') + ':' + c[c.length - 1].join(',') + ':' + units;
+    if (key === hillKey) return;
+    hillKey = key; clearTimeout(hillTimer);
+    hillTimer = setTimeout(async () => {
+      try {
+        // Up to 250 points, evenly spaced by distance along the line.
+        const cum = [0]; for (let i = 1; i < c.length; i++) cum.push(cum[i - 1] + hav(c[i - 1], c[i]));
+        const total = cum[cum.length - 1], n = Math.min(250, c.length), line = [], at = [];
+        for (let k = 0, i = 0; k < n; k++) { const d = (total * k) / (n - 1); while (i < c.length - 1 && cum[i] < d) i++; line.push(c[i]); at.push(cum[i]); }
+        const { h } = await api({ action: 'heights', line });
+        if (key !== hillKey || !Array.isArray(h) || h.length < 2) return;
+        // Climb: add up the rises, ignoring wobbles under 3 m so noise doesn't count as hills.
+        let up = 0, ref = h[0]; for (const v of h) { if (v > ref + 3) { up += v - ref; ref = v; } else if (v < ref - 3) ref = v; }
+        const lo = Math.min(...h), hi = Math.max(...h), span = Math.max(30, hi - lo);
+        const x = (d) => (total ? (d / total) * 300 : 0), y = (v) => 66 - ((v - lo) / span) * 60;
+        const path = h.map((v, i) => `${i ? 'L' : 'M'}${x(at[i]).toFixed(1)},${y(v).toFixed(1)}`).join('');
+        $('hillSvg').innerHTML = `<path d="${path}L300,70L0,70Z" fill="rgba(245,176,20,.22)"/><path d="${path}" fill="none" stroke="#f5b014" stroke-width="1.6" vector-effect="non-scaling-stroke"/>`;
+        const ft = units !== 'km', f = (m) => (ft ? Math.round(m * 3.28084 / 10) * 10 + ' ft' : Math.round(m) + ' m');
+        $('climb').textContent = 'Total climb ' + f(up);
+        $('hillTop').textContent = 'Highest ' + f(hi);
+        $('hills').style.display = 'block';
+      } catch (e) { $('hills').style.display = 'none'; }
+    }, 1500);
+  }
+
+  // ---- weather on the way: the forecast at spots along the route for when you'd get there ----
+  // Asked straight from the browser (Open-Meteo needs no key), so it costs nothing against the planner's caps.
+  const wxLayer = L.layerGroup().addTo(map);
+  let wxKey = '', wxTimer = null, wxData = null;
+  const wxIcon = (c) => (c == null ? '·' : c === 0 ? '☀️' : c <= 2 ? '⛅' : c === 3 ? '☁️' : c <= 48 ? '🌫️' : c <= 57 ? '🌦️' : c <= 67 ? '🌧️' : c <= 77 ? '🌨️' : c <= 82 ? '🌧️' : c <= 86 ? '🌨️' : '⛈️');
+  (function wxSetup() {
+    const d = $('wxDay'), h = $('wxHour'), now = new Date();
+    for (let i = 0; i < 7; i++) { const x = new Date(now.getFullYear(), now.getMonth(), now.getDate() + i); d.add(new Option(i === 0 ? 'Today' : i === 1 ? 'Tomorrow' : x.toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric' }), String(i))); }
+    h.add(new Option('Now', 'now')); for (let i = 5; i <= 21; i++) h.add(new Option(String(i).padStart(2, '0') + ':00', String(i)));
+    d.addEventListener('change', () => { if (d.value !== '0' && h.value === 'now') h.value = '9'; wxShow(); });
+    h.addEventListener('change', () => wxShow());
+  })();
+  function wxStart() {
+    const d = +$('wxDay').value, h = $('wxHour').value, n = new Date();
+    if (h === 'now' && d === 0) return n.getTime() / 1000;
+    return new Date(n.getFullYear(), n.getMonth(), n.getDate() + d, h === 'now' ? n.getHours() : +h).getTime() / 1000;
+  }
+  function wxCheck() {
+    const c = S.route?.coords ?? [];
+    if (c.length < 2) { wxKey = ''; wxData = null; clearTimeout(wxTimer); wxLayer.clearLayers(); $('wx').style.display = 'none'; return; }
+    const key = c.length + ':' + c[0].join(',') + ':' + c[Math.floor(c.length / 2)].join(',') + ':' + c[c.length - 1].join(',');
+    if (key === wxKey) { if (wxData) wxShow(); return; }
+    wxKey = key; clearTimeout(wxTimer);
+    wxTimer = setTimeout(async () => {
+      try {
+        const cum = [0]; for (let i = 1; i < c.length; i++) cum.push(cum[i - 1] + hav(c[i - 1], c[i]));
+        // A spot roughly every 25 miles, between 2 and 6 of them.
+        const total = cum[cum.length - 1], n = total < 15000 ? 2 : Math.min(6, Math.max(3, Math.round(total / 40000) + 1)), pts = [];
+        for (let k = 0, i = 0; k < n; k++) { const d = (total * k) / (n - 1); while (i < c.length - 1 && cum[i] < d) i++; pts.push({ lat: c[i][0], lon: c[i][1], d: cum[i] }); }
+        const r = await fetch('https://api.open-meteo.com/v1/forecast?latitude=' + pts.map((p) => p.lat.toFixed(2)).join(',') + '&longitude=' + pts.map((p) => p.lon.toFixed(2)).join(',') + '&hourly=temperature_2m,precipitation_probability,weather_code,wind_gusts_10m&forecast_days=7&timeformat=unixtime');
+        if (!r.ok) throw new Error('forecast ' + r.status);
+        const j = await r.json(), list = Array.isArray(j) ? j : [j];
+        if (key !== wxKey) return;
+        if (list.length !== pts.length) throw new Error('forecast shape');
+        wxData = { pts, total, hourly: list.map((o) => o.hourly ?? {}) };
+        wxShow();
+      } catch (e) { if (key === wxKey) { wxData = null; wxLayer.clearLayers(); $('wx').style.display = 'none'; } }
+    }, 2500);
+  }
+  function wxShow() {
+    wxLayer.clearLayers();
+    if (!wxData || !S.route) { $('wx').style.display = 'none'; return; }
+    const { pts, total, hourly } = wxData, t0 = wxStart();
+    const dur = S.route.dur > 0 ? S.route.dur : total / 16.7; // no riding time (an opened GPX): guess about 37 mph
+    const mph = units !== 'km', grid = 'display:grid;grid-template-columns:46px 1fr 62px 50px 62px;gap:4px;align-items:center;padding:3px 0;font-size:13.5px';
+    let rows = `<div class="dim" style="${grid};font-size:12px"><span></span><span></span><span></span><span>Rain</span><span>Gusts</span></div>`;
+    let wet = null, cold = null, gust = 0, missing = 0;
+    pts.forEach((p, k) => {
+      const t = t0 + (total ? (dur * p.d) / total : 0), h = hourly[k], i = h.time ? Math.round((t - h.time[0]) / 3600) : -1;
+      const when = new Date(t * 1000).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
+      const where = k === 0 ? 'Start' : k === pts.length - 1 ? 'Finish' : fmtDist(p.d) + (mph ? ' mi' : ' km');
+      if (i < 0 || i >= h.time.length || h.temperature_2m?.[i] == null) { missing++; rows += `<div style="${grid}"><span class="dim">${when}</span><span>${where}</span><span class="dim">–</span><span></span><span></span></div>`; return; }
+      const temp = Math.round(h.temperature_2m[i]), rain = Math.round(h.precipitation_probability?.[i] ?? 0), g = h.wind_gusts_10m?.[i] ?? 0, gv = Math.round(mph ? g / 1.609344 : g), ic = wxIcon(h.weather_code?.[i]);
+      if (rain >= 50 && !wet) wet = { when, where };
+      if (temp <= 3 && !cold) cold = { when, where };
+      if (g > gust) gust = g;
+      rows += `<div style="${grid}"><span class="dim">${when}</span><span>${where}</span><span>${ic} ${temp}°C</span><span style="color:${rain >= 50 ? 'var(--amber)' : 'var(--dim)'}">${rain}%</span><span style="color:${g >= 64 ? 'var(--amber)' : 'var(--dim)'}">${gv} ${mph ? 'mph' : 'km/h'}</span></div>`;
+      L.marker([p.lat, p.lon], { interactive: false, keyboard: false, zIndexOffset: 300, icon: L.divIcon({ className: '', html: `<div style="background:#17191e;border:1px solid #2a2d35;border-radius:12px;padding:2px 6px;font:600 12px system-ui;color:#f2f2f2;white-space:nowrap;text-align:center">${ic} ${temp}°</div>`, iconSize: [56, 22], iconAnchor: [28, 40] }) }).addTo(wxLayer);
+    });
+    const say2 = [];
+    if (missing < pts.length) say2.push(wet ? `Rain likely around ${wet.when} (${wet.where === 'Start' ? 'at the start' : wet.where === 'Finish' ? 'at the finish' : 'about ' + wet.where + ' in'}).` : 'Looks dry all the way.');
+    if (gust >= 64) say2.push(`Strong gusts, up to ${Math.round(mph ? gust / 1.609344 : gust)} ${mph ? 'mph' : 'km/h'}.`);
+    if (cold) say2.push(`Near freezing around ${cold.when}, watch for ice.`);
+    if (missing) say2.push('The forecast only reaches about a week ahead.');
+    $('wxRows').innerHTML = rows;
+    $('wxSum').textContent = say2.join(' ');
+    $('wx').style.display = 'block';
+  }
+
   // ---- fuel range: where would a full tank run low? ----
   function fuelCheck() {
     fuelLayer.clearLayers(); fuelAt = null;
@@ -408,7 +519,7 @@
     { const n = S.locked ? 3 : S.route ? 2 : Math.min(S.pts.length, 1);
       $('guide').style.display = (S.route && S.pts.length > 3) || S.locked ? 'none' : 'block';
       ['g1', 'g2', 'g3'].forEach((g, k) => { const e = $(g); e.style.opacity = k < n ? .45 : 1; e.style.color = k === n ? 'var(--amber)' : ''; e.style.textDecoration = k < n ? 'line-through' : 'none'; }); }
-    fuelCheck();
+    fuelCheck(); hillCheck(); wxCheck();
     $('hint').textContent = S.pts.length === 0 ? 'Click the map to drop your start.' : S.pts.length === 1 ? 'Click the map again for where you want to ride to.' : 'Click the map to add a pin. Drag the orange line to reshape the route.';
     try { localStorage.setItem('tt.plan', snap()); } catch (e) {}
   }
