@@ -281,7 +281,11 @@
       S.route = r;
     } catch (e) {
       if (id !== reqId) return;
-      say(e.message);
+      if (/No road route/.test(e.message) && S.route && undo.length) {
+        // The last change can't be reached by road (a pin in the sea, say): put things back how they were.
+        S = JSON.parse(undo.pop());
+        say("That spot can't be reached by road, so I've put the route back how it was.");
+      } else say(e.message);
     } finally { busy(false); }
     draw();
   }
