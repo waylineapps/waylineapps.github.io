@@ -68,9 +68,19 @@
     #map { left: 0; bottom: 46%; }
     #hint { display: none; }
   }
+  #sheet { display: none; }
   @media print {
-    #side, #busy, #hint, .leaflet-control-container { display: none !important; }
-    #map { left: 0; }
+    #side, #busy, #hint, #map, #modal { display: none !important; }
+    html, body { height: auto !important; overflow: visible !important; background: #fff !important; }
+    #sheet { display: block; padding: 0 4px; font: 13.5px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; }
+    #sheet, #sheet * { color: #000 !important; }
+    #sheet h1 { font-size: 24px; margin: 0 0 2px; }
+    #sheet h3 { font-size: 13px; text-transform: uppercase; letter-spacing: .06em; margin: 16px 0 6px; border-bottom: 1.5px solid #000; padding-bottom: 3px; }
+    #sheet table { width: 100%; border-collapse: collapse; }
+    #sheet td, #sheet th { text-align: left; padding: 5px 6px; border-bottom: 1px solid #bbb; vertical-align: top; }
+    #sheet .facts { display: flex; gap: 22px; flex-wrap: wrap; margin: 8px 0 4px; font-size: 15px; }
+    #sheet .keep { break-inside: avoid; }
+    #sheet .lines div { border-bottom: 1px solid #999; height: 26px; }
   }
 </style>
 </head>
@@ -187,10 +197,12 @@
     <button id="exp" disabled>Save GPX file</button>
     <button id="imp">Open GPX file</button>
   </div>
+  <button id="print" style="width:100%;margin-top:8px" disabled>Print ride sheet</button>
   <input type="file" id="file" accept=".gpx,application/gpx+xml,text/xml" style="display:none">
   <p class="dim" style="margin-top:18px">Don't have the app yet? <a href="https://play.google.com/store/apps/details?id=com.ridewithustwo.wayline" target="_blank" rel="noopener">Get Tarmac &amp; Trail on Google Play</a>.</p>
 </div>
 <div id="map"></div>
+<div id="sheet"></div>
 <div id="busy">Working out the route…</div>
 <div id="hint">Click the map to add a pin. Drag the orange line to reshape the route.</div>
 
@@ -251,7 +263,7 @@
   const lineLen = (c) => { let d = 0; for (let i = 1; i < c.length; i++) d += hav(c[i - 1], c[i]); return d; };
   const fmtDist = (m) => { const v = units === 'km' ? m / 1000 : m / 1609.344; return v >= 100 ? Math.round(v) : v.toFixed(1); };
   const fmtTime = (s) => { if (!s) return '–'; const m = Math.round(s / 60); return m < 60 ? m + ' min' : Math.floor(m / 60) + ' h ' + String(m % 60).padStart(2, '0'); };
-  function say(t) { const m = $('msg'); m.textContent = t || ''; m.style.display = t ? 'block' : 'none'; }
+  function say(t, note) { const m = $('msg'); m.textContent = t || ''; m.style.display = t ? 'block' : 'none'; m.style.background = note ? '#2a2413' : ''; m.style.borderColor = note ? '#6b5413' : ''; }
   function busy(on, label) { working += on ? 1 : -1; if (working < 0) working = 0; $('busy').textContent = label || 'Working out the route…'; $('busy').style.display = working ? 'block' : 'none'; }
   const snap = () => JSON.stringify(S);
   function remember() { undo.push(snap()); if (undo.length > 40) undo.shift(); }
@@ -418,6 +430,55 @@
     $('wx').style.display = 'block';
   }
 
+  // ---- printable ride sheet: one page to fold into a tank bag ----
+  function buildSheet() {
+    const c = S.route?.coords ?? []; if (c.length < 2) return false;
+    const cum = [0]; for (let i = 1; i < c.length; i++) cum.push(cum[i - 1] + hav(c[i - 1], c[i]));
+    const total = cum[cum.length - 1], dist = S.route.dist || total, k = total > 0 ? dist / total : 1;
+    const dur = S.route.dur > 0 ? S.route.dur : 0, u = units === 'km' ? ' km' : ' mi';
+    const t0 = wxStart(), clock = (sec) => new Date((t0 + sec) * 1000).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
+    // Named stops and hand-dropped stops, with how far along the route each one is.
+    const rows = [];
+    if (!S.locked) S.pts.forEach((p, i) => {
+      if (p.kind !== 'stop') return;
+      const at = i === 0 ? 0 : S.route.legs?.[i - 1];
+      if (i > 0 && !(at > 0 && at < c.length)) return;
+      rows.push({ name: pinName(p, i) + (p.fuel ? ' (fuel)' : ''), d: cum[at] * k, lat: c[at][0], lon: c[at][1] });
+    });
+    if (!rows.length) rows.push({ name: 'Start', d: 0, lat: c[0][0], lon: c[0][1] });
+    const loop = hav(c[0], c[c.length - 1]) < 300;
+    rows.push({ name: loop ? 'Back at the start' : rows.length > 1 && !S.round ? 'Finish' : 'Finish', d: dist, lat: c[c.length - 1][0], lon: c[c.length - 1][1], end: true });
+    if (rows.length > 2 && !loop && Math.abs(rows[rows.length - 2].d - dist) < 200) rows.splice(rows.length - 1, 1); // last stop is the finish
+    // Outline of the route, north up, with the stops numbered.
+    const lats = c.map((p) => p[0]), lons = c.map((p) => p[1]);
+    const la0 = Math.min(...lats), la1 = Math.max(...lats), lo0 = Math.min(...lons), lo1 = Math.max(...lons);
+    const sq = Math.cos(((la0 + la1) / 2) * Math.PI / 180), W = 700, H = 380, pad = 22;
+    const sc = Math.min((W - 2 * pad) / Math.max(1e-6, (lo1 - lo0) * sq), (H - 2 * pad) / Math.max(1e-6, la1 - la0));
+    const ox = (W - (lo1 - lo0) * sq * sc) / 2, oy = (H - (la1 - la0) * sc) / 2;
+    const X = (lon) => (ox + (lon - lo0) * sq * sc).toFixed(1), Y = (lat) => (oy + (la1 - lat) * sc).toFixed(1);
+    const step = Math.max(1, Math.floor(c.length / 900));
+    let d = ''; for (let i = 0; i < c.length; i += step) d += (i ? 'L' : 'M') + X(c[i][1]) + ',' + Y(c[i][0]);
+    d += 'L' + X(c[c.length - 1][1]) + ',' + Y(c[c.length - 1][0]);
+    const dots = rows.filter((r) => !(r.end && loop)).map((r, i) => `<circle cx="${X(r.lon)}" cy="${Y(r.lat)}" r="11" fill="#fff" stroke="#000" stroke-width="2"/><text x="${X(r.lon)}" y="${(+Y(r.lat) + 4.5).toFixed(1)}" text-anchor="middle" font-size="12" font-weight="700" font-family="system-ui">${i === 0 ? 'S' : r.end ? 'F' : i}</text>`).join('');
+    const table = rows.map((r, i) => `<tr><td style="width:34px"><b>${i === 0 ? 'S' : r.end ? (loop ? 'S' : 'F') : i}</b></td><td>${esc(r.name)}</td><td>${fmtDist(r.d)}${u}</td><td>${dur ? (r.d > 0 ? fmtTime((dur * r.d) / dist) : '–') : ''}</td><td>${dur ? clock((dur * r.d) / dist) : ''}</td></tr>`).join('');
+    const hills = $('hills').style.display !== 'none' ? `<div class="keep"><h3>Hills</h3><div>${esc($('climb').textContent)} · ${esc($('hillTop').textContent)}</div><svg viewBox="0 0 300 70" preserveAspectRatio="none" style="width:100%;height:70px;display:block;margin-top:4px">${$('hillSvg').innerHTML.replace(/rgba\(245,176,20,\.22\)/g, 'rgba(0,0,0,.12)').replace(/#f5b014/g, '#000')}</svg></div>` : '';
+    const wx = $('wx').style.display !== 'none' ? `<div class="keep"><h3>Weather on the way</h3>${$('wxRows').innerHTML}<div style="margin-top:4px">${esc($('wxSum').textContent)} Forecast from Open-Meteo, checked ${new Date().toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}.</div></div>` : '';
+    const fuel = parseFloat($('range').value) > 0 && $('fuelMsg').textContent ? `<div class="keep"><h3>Fuel</h3><div>${esc($('fuelMsg').textContent)}</div></div>` : '';
+    const kinds = [$('twisty').selectedOptions[0]?.textContent, $('round').checked || loop ? 'finishes back at the start' : ''].filter(Boolean).join(', ');
+    const day = new Date(t0 * 1000).toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
+    $('sheet').innerHTML = `
+      <h1>${esc($('name').value.trim() || 'Ride sheet')}</h1>
+      <div>${esc(day)}${kinds ? ' · ' + esc(kinds) : ''}</div>
+      <div class="facts"><span><b>${fmtDist(dist)}</b>${u}</span>${dur ? `<span><b>${fmtTime(dur)}</b> riding</span><span>Setting off <b>${clock(0)}</b></span><span>Back about <b>${clock(dur)}</b> plus stops</span>` : ''}</div>
+      <svg viewBox="0 0 ${W} ${H}" style="width:100%;max-height:105mm;display:block;border:1px solid #999;border-radius:6px;margin-top:6px"><path d="${d}" fill="none" stroke="#000" stroke-width="3" stroke-linejoin="round" stroke-linecap="round"/>${dots}<text x="${W - 16}" y="26" text-anchor="middle" font-size="14" font-weight="700" font-family="system-ui">N</text><path d="M${W - 16},32v22M${W - 21},39l5,-7l5,7" fill="none" stroke="#000" stroke-width="1.5"/></svg>
+      <div class="keep"><h3>Stops</h3><table><tr><th></th><th>Where</th><th>From the start</th><th>${dur ? 'Riding time' : ''}</th><th>${dur ? 'Clock' : ''}</th></tr>${table}</table></div>
+      ${fuel}${hills}${wx}
+      <div class="keep"><h3>Notes</h3><div class="lines"><div></div><div></div><div></div></div></div>
+      <p style="margin-top:14px;font-size:12px">Planned with the Tarmac &amp; Trail Route Planner, tarmacandtrail.app/planner. Times are riding time only, so add your stops. Check the forecast again before you set off.</p>`;
+    return true;
+  }
+  $('print').addEventListener('click', () => { if (buildSheet()) window.print(); });
+
   // ---- fuel range: where would a full tank run low? ----
   function fuelCheck() {
     fuelLayer.clearLayers(); fuelAt = null;
@@ -511,7 +572,7 @@
     const has = c.length > 1;
     $('stats').style.display = has ? 'flex' : 'none';
     if (has) { $('dist').textContent = fmtDist(S.route.dist || lineLen(c)); $('distU').textContent = units === 'km' ? 'kilometres' : 'miles'; $('time').textContent = fmtTime(S.route.dur); }
-    $('send').disabled = !has; $('exp').disabled = !has;
+    $('send').disabled = !has; $('exp').disabled = !has; $('print').disabled = !has;
     $('undo').disabled = !undo.length; $('clear').disabled = !S.pts.length && !has; $('reverse').disabled = S.pts.length < 2 || S.locked;
     $('edit').style.display = S.locked ? '' : 'none';
     $('round').checked = S.round; $('round').disabled = S.locked;
@@ -639,7 +700,7 @@
       S.route = { coords: r.coords, legs: r.legs, dist: r.dist, dur: r.dur };
       $('again').disabled = false;
       draw(); fit();
-      if (typeof r.turned === 'number') { const way = (h) => ['north', 'north east', 'east', 'south east', 'south', 'south west', 'west', 'north west'][Math.round(h / 45) % 8]; say(`Not enough road to the ${way(+$('loopDir').value)} for a loop that long, so this one swings round to the ${way(r.turned)}.`); }
+      if (typeof r.turned === 'number') { const way = (h) => ['north', 'north east', 'east', 'south east', 'south', 'south west', 'west', 'north west'][Math.round(h / 45) % 8]; say(`Not enough road to the ${way(+$('loopDir').value)} for a loop that long, so this one swings round to the ${way(r.turned)}.`, true); }
     } catch (e) { if (id === reqId) say(e.message); } finally { busy(false); }
   }
   $('here').addEventListener('click', () => {
