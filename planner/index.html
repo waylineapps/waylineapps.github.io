@@ -309,7 +309,7 @@
           fresh.forEach((p, k) => {
             const q = sn[k]; if (!q) return;
             if (q.d < 0 || q.d > 3000) { const at = S.pts.indexOf(p); if (at >= 0) { S.pts.splice(at, 1); lost++; } }
-            else { if (q.d > 150) { p.lat = q.lat; p.lon = q.lon; } p.ok = true; }
+            else { if (q.d > 150) { p.lat = q.lat; p.lon = q.lon; } p.ok = true; p.at = q.at || ''; }
           });
           if (lost) say(lost > 1 ? "Some pins were in the sea or miles from a road, so I left them out." : "That pin is in the sea or miles from a road, so I left it out.");
         } catch (e) { if (id !== reqId) return; }
@@ -511,17 +511,26 @@
 
   // ---- drawing ----
   function pinIcon(p, i) {
-    if (p.kind === 'shape') return L.divIcon({ className: '', html: '<div class="pin sh" style="width:16px;height:16px"></div>', iconSize: [16, 16], iconAnchor: [8, 8] });
+    if (p.kind === 'shape') return L.divIcon({ className: '', html: `<div class="pin sh" style="width:20px;height:20px;font-size:10px;line-height:1">${shapeTag(p)}</div>`, iconSize: [20, 20], iconAnchor: [10, 10] });
     const st = stops(), n = st.indexOf(p);
     const first = i === 0, last = !S.round && n === st.length - 1 && st.length > 1 && i === S.pts.length - 1;
     const cls = first ? 's' : last ? 'f' : '';
     const txt = first ? 'S' : last ? 'F' : n;
     return L.divIcon({ className: '', html: `<div class="pin ${cls}" style="width:28px;height:28px">${txt}</div>`, iconSize: [28, 28], iconAnchor: [14, 14] });
   }
+  // Shaping pins are lettered a, b, c in riding order, the same on the map, in the list and on the ride sheet.
+  function shapeTag(p) { const n = S.pts.filter((q) => q.kind === 'shape').indexOf(p); return n < 0 ? '' : n < 26 ? String.fromCharCode(97 + n) : String(n + 1); }
+  // Where a pin is: how far along the route, and its map position.
+  function pinInfo(p, i) {
+    const c = S.route?.coords ?? [], at = i === 0 ? 0 : S.route?.legs?.[i - 1];
+    let far = '';
+    if (c.length > 1 && at >= 0 && at < c.length) { let d = 0; for (let j = 1; j <= at; j++) d += hav(c[j - 1], c[j]); const t = lineLen(c); d *= S.route.dist > 0 && t > 0 ? S.route.dist / t : 1; far = `${fmtDist(d)} ${units === 'km' ? 'km' : 'mi'} from the start`; }
+    return { far, pos: `${p.lat.toFixed(5)}, ${p.lon.toFixed(5)}` };
+  }
   function pinName(p, i) {
     if (p.name) return p.name;
     if (i === 0) return 'Start';
-    return p.kind === 'shape' ? 'Shaping pin' : 'Pin on the map';
+    return p.kind === 'shape' ? 'Shaping pin ' + shapeTag(p) : 'Pin on the map';
   }
   function draw() {
     const c = S.route?.coords ?? [];
@@ -529,11 +538,13 @@
     pins.clearLayers();
     S.pts.forEach((p, i) => {
       const m = L.marker([p.lat, p.lon], { icon: pinIcon(p, i), draggable: !S.locked, zIndexOffset: p.kind === 'shape' ? 0 : 500 }).addTo(pins);
-      m.on('dragend', () => { remember(); const ll = m.getLatLng(); p.lat = ll.lat; p.lon = ll.lng; p.name = ''; p.keep = false; p.ok = false; reroute(); });
+      m.on('dragend', () => { remember(); const ll = m.getLatLng(); p.lat = ll.lat; p.lon = ll.lng; p.name = ''; p.keep = false; p.ok = false; delete p.at; reroute(); });
       m.on('click', () => {
         const el = document.createElement('div');
-        el.innerHTML = `<b>${esc(pinName(p, i))}</b><div class="wrap">${i > 0 ? `<button class="sm" data-a="kind">${p.kind === 'shape' ? 'Make it a stop' : 'Just shape the route'}</button>` : ''}<button class="sm" data-a="del">Remove</button></div>`;
+        const inf = pinInfo(p, i);
+        el.innerHTML = `<b>${esc(pinName(p, i))}</b><div style="font-size:12.5px;margin:4px 0 2px"><span data-at>${p.at ? esc(p.at) + '<br>' : ''}</span>${inf.far ? esc(inf.far) + '<br>' : ''}Map position ${inf.pos}</div><div class="wrap"><button class="sm" data-copy>Copy position</button>${i > 0 ? `<button class="sm" data-a="kind">${p.kind === 'shape' ? 'Make it a stop' : 'Just shape the route'}</button>` : ''}<button class="sm" data-a="del">Remove</button></div>`;
         el.addEventListener('click', (ev) => {
+          if (ev.target?.dataset?.copy !== undefined) { const b = ev.target; navigator.clipboard?.writeText(inf.pos).then(() => { b.textContent = 'Copied'; }).catch(() => { b.textContent = inf.pos; }); return; }
           const a = ev.target?.dataset?.a; if (!a) return;
           remember(); map.closePopup();
           if (a === 'del') S.pts.splice(S.pts.indexOf(p), 1);
@@ -541,13 +552,30 @@
           reroute();
         });
         L.popup({ offset: [0, -8] }).setLatLng([p.lat, p.lon]).setContent(el).openOn(map);
+        // The road and place name is looked up the first time a pin is opened, then kept.
+        if (p.at === undefined && !p.keep) api({ action: 'snap', points: [{ lat: p.lat, lon: p.lon }] }).then((r) => {
+          p.at = r.points?.[0]?.at || '';
+          const sp = el.querySelector('[data-at]'); if (sp && p.at) sp.innerHTML = esc(p.at) + '<br>';
+          const row = document.querySelector(`#pts [data-pin="${S.pts.indexOf(p)}"]`); if (row && p.at) row.textContent = p.at + ' · ' + inf.pos;
+          try { localStorage.setItem('tt.plan', snap()); } catch (e) {}
+        }).catch(() => {});
       });
     });
     // list
     const ul = $('pts'); ul.innerHTML = '';
     const st = stops();
     S.pts.forEach((p, i) => {
-      if (p.kind === 'shape') return;
+      if (p.kind === 'shape') {
+        if (S.locked) return;
+        const inf = pinInfo(p, i), li = document.createElement('li');
+        li.style.cssText = 'padding-top:5px;padding-bottom:5px';
+        li.innerHTML = `<span class="dot" style="width:22px;height:22px;font-size:11px;background:#fff;border:2px solid var(--amber);color:#111;margin-left:5px;margin-right:5px">${shapeTag(p)}</span><span class="nm dim" title="Map position ${inf.pos}">Shaping pin${inf.far ? ' · ' + esc(inf.far.replace(' from the start', '')) : ''}<br><span style="font-size:11.5px" data-pin="${i}">${p.at ? esc(p.at) + ' · ' : ''}${inf.pos}</span></span><button class="sm" data-a="del" aria-label="Remove">✕</button>`;
+        li.addEventListener('click', (ev) => {
+          if (ev.target?.dataset?.a === 'del') { remember(); S.pts.splice(S.pts.indexOf(p), 1); reroute(); return; }
+          map.panTo([p.lat, p.lon]);
+        });
+        ul.appendChild(li); return;
+      }
       const n = st.indexOf(p), first = i === 0, last = !S.round && n === st.length - 1 && st.length > 1 && i === S.pts.length - 1;
       const li = document.createElement('li');
       li.innerHTML = `<span class="dot ${first ? 's' : last ? 'f' : ''}">${first ? 'S' : last ? 'F' : n}</span><span class="nm" title="${esc(pinName(p, i))}">${esc(pinName(p, i))}</span>` +
@@ -570,7 +598,7 @@
     $('empty').style.display = S.pts.length ? 'none' : 'block';
     $('empty').textContent = S.locked ? 'This route came from a GPX file. Press "Edit this route" to change it.' : 'Search above or click the map to drop your start, then click again for each place you want to ride to.';
     if (S.locked) $('empty').style.display = 'block';
-    if (shapes && !S.locked) { const li = document.createElement('li'); li.innerHTML = `<span class="dim">Plus ${shapes} shaping pin${shapes > 1 ? 's' : ''} bending the route</span>`; ul.appendChild(li); }
+    if (shapes && !S.locked) { const li = document.createElement('li'); li.innerHTML = `<span class="dim">The lettered pins only bend the route. They are not stops.</span>`; ul.appendChild(li); }
     // stats + buttons
     const has = c.length > 1;
     $('stats').style.display = has ? 'flex' : 'none';
@@ -639,6 +667,17 @@
     clearTimeout(qTimer);
     const q = $('q').value.trim();
     if (q.length < 3) { $('results').innerHTML = ''; return; }
+    // A pasted map position (53.12345, -2.12345) becomes a pin straight away, no search needed.
+    const mp = q.match(/^(-?\d{1,2}(?:\.\d+)?)\s*[,; ]\s*(-?\d{1,3}(?:\.\d+)?)$/);
+    if (mp && Math.abs(+mp[1]) <= 90 && Math.abs(+mp[2]) <= 180) {
+      qId++;
+      const p = { lat: +mp[1], lon: +mp[2], name: '', detail: '' }, box = $('results'); box.innerHTML = '';
+      const d = document.createElement('div'); d.className = 'res'; d.tabIndex = 0;
+      d.innerHTML = `<b>Map position ${p.lat.toFixed(5)}, ${p.lon.toFixed(5)}</b><span class="dim">Add it to the route</span>`;
+      const pick = () => { $('q').value = ''; box.innerHTML = ''; addStop(p); map.setView([p.lat, p.lon], Math.max(map.getZoom(), 12)); };
+      d.addEventListener('click', pick); d.addEventListener('keydown', (ev) => { if (ev.key === 'Enter') pick(); });
+      box.appendChild(d); return;
+    }
     qTimer = setTimeout(async () => {
       const id = ++qId;
       try {
