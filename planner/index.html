@@ -507,7 +507,7 @@
       L.marker([p.lat, p.lon], { interactive: false, keyboard: false, zIndexOffset: 300, icon: L.divIcon({ className: '', html: `<div style="background:#17191e;border:1px solid #2a2d35;border-radius:12px;padding:2px 6px;font:600 12px system-ui;color:#f2f2f2;white-space:nowrap;text-align:center">${ic} ${temp}°</div>`, iconSize: [56, 22], iconAnchor: [28, 40] }) }).addTo(wxLayer);
     });
     const say2 = [];
-    if (missing < pts.length) say2.push(wet && wets === pts.length - missing && wets > 1 ? 'Rain likely all the way.' : wet && wets > 1 && wets * 2 >= pts.length - missing ? 'Rain likely for most of the ride.' : wet ? `Rain likely around ${wet.when} (${wet.where === 'Start' ? 'at the start' : wet.where === 'Finish' ? 'at the finish' : 'about ' + wet.where + ' in'}).` : 'Looks dry all the way.');
+    if (missing < pts.length) say2.push(wet && wets === pts.length - missing && wets > 1 ? 'Rain likely all the way.' : wet && wets > 1 && wets * 2 >= pts.length - missing ? ((S.mode || 'drive') === 'walk' ? 'Rain likely for most of the walk.' : 'Rain likely for most of the ride.') : wet ? `Rain likely around ${wet.when} (${wet.where === 'Start' ? 'at the start' : wet.where === 'Finish' ? 'at the finish' : 'about ' + wet.where + ' in'}).` : 'Looks dry all the way.');
     if (gust >= 64) say2.push(`Strong gusts, up to ${Math.round(mph ? gust / 1.609344 : gust)} ${mph ? 'mph' : 'km/h'}.`);
     if (cold) say2.push(`Near freezing around ${cold.when}, watch for ice.`);
     if (missing) say2.push('The forecast only reaches about a week ahead.');
