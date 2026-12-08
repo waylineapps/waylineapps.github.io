@@ -852,12 +852,36 @@
   document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeModal(); });
   $('copy').addEventListener('click', async () => { try { await navigator.clipboard.writeText($('link').textContent); $('copy').textContent = 'Copied'; setTimeout(() => { $('copy').textContent = 'Copy link for mates'; }, 1800); } catch (e) {} });
 
+  // ---- a ride sent from the phone: tarmacandtrail.app/planner/?t=TOKEN (same store as ride invite links) ----
+  async function openShared() {
+    const tok = (new URLSearchParams(location.search).get('t') || '').replace(/[^a-z0-9]/gi, '');
+    if (tok.length < 6) return;
+    busy(true, 'Opening your ride…');
+    try {
+      const { data, error } = await cloud.rpc('get_shared_route', { t: tok });
+      if (error) throw new Error('offline');
+      const row = Array.isArray(data) ? data[0] : null;
+      const coords = (Array.isArray(row?.points) ? row.points : []).filter((p) => Array.isArray(p) && isFinite(p[0]) && isFinite(p[1]) && Math.abs(p[0]) <= 90 && Math.abs(p[1]) <= 180).map((p) => [+p[0], +p[1]]);
+      if (coords.length < 2) throw new Error('gone');
+      remember(); reqId++;
+      S.locked = true; S.round = false;
+      S.pts = [{ lat: coords[0][0], lon: coords[0][1], kind: 'stop', name: 'Start' }, { lat: coords[coords.length - 1][0], lon: coords[coords.length - 1][1], kind: 'stop', name: 'Finish' }];
+      S.route = { coords, legs: [coords.length - 1], dist: lineLen(coords), dur: 0 };
+      if (row.name) $('name').value = String(row.name).slice(0, 80);
+      draw(); fit();
+      try { history.replaceState(null, '', location.pathname); } catch (e) {}
+    } catch (e) {
+      say(e.message === 'gone' ? "That ride link has run out or isn't right. Send it from the app again." : "Couldn't open that ride just now. Check you're online and open the link again.");
+    } finally { busy(false); }
+  }
+
   // ---- start: bring back the last plan on this computer ----
   try {
     const saved = JSON.parse(localStorage.getItem('tt.plan') || 'null');
     if (saved && Array.isArray(saved.pts)) { S = { ...S, ...saved }; }
   } catch (e) {}
   draw(); fit();
+  openShared();
 })();
 </script>
 </body>
