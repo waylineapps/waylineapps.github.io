@@ -105,7 +105,7 @@ function drawFilters(){fl.innerHTML='';regions.forEach(g=>{const b=document.crea
 function drawList(){const el=document.getElementById('list');el.innerHTML='';
 R.filter(r=>cur==='All'||r.region===cur).forEach(r=>{const c=document.createElement('div');c.className='card'+(sel===r.slug?' sel':'');c.id='c-'+r.slug;
 c.innerHTML=`<div class="region">${r.region}</div><h2>${r.title}</h2><div class="facts">${r.miles} miles &middot; ${r.kind==='loop'?'Loop':'One way'} &middot; Meet at ${r.meet}</div><p>${r.blurb}</p>
-<div class="btns"><span class="btn p" style="opacity:.55" title="Coming with the next app update">Open in app (soon)</span><a class="btn s" href="gpx/${r.slug}.gpx" download onclick="event.stopPropagation()">Download GPX</a></div>`;
+<div class="btns"><a class="btn p" href="../route/?lib=${r.slug}" onclick="event.stopPropagation()">Open in app</a><a class="btn s" href="gpx/${r.slug}.gpx" download onclick="event.stopPropagation()">Download GPX</a></div>`;
 c.onclick=()=>pick(r.slug);el.appendChild(c)});}
 function pick(s){sel=s;Object.entries(layers).forEach(([k,l])=>l.setStyle(k===s?{weight:6,opacity:1,color:'#ffb35c'}:{weight:3,opacity:.35,color:'#f28c28'}));map.fitBounds(layers[s].getBounds(),{padding:[30,30]});drawList();const c=document.getElementById('c-'+s);if(c)c.scrollIntoView({behavior:'smooth',block:'nearest'})}
 drawFilters();drawList();

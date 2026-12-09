@@ -87,5 +87,50 @@
   }
   load();
 </script>
+<script>
+/* Library route links: /route/?lib=SLUG shows a free route from the route library. */
+(function () {
+  var qs = new URLSearchParams(location.search);
+  var lib = qs.get('lib');
+  if (!lib || qs.get('t')) return;
+  var BASE = 'https://vqtwjhzamqctgneibmws.supabase.co';
+  var KEY = 'sb_publishable__-DIDBR0wSSNQ_QA1aXOeQ_r5-fwZKr';
+  var H = { apikey: KEY, Authorization: 'Bearer ' + KEY };
+  function el(id) { return document.getElementById(id); }
+  function put(id, text) { var e = el(id); if (e) { e.textContent = text; e.style.display = ''; } }
+  Promise.all([
+    fetch(BASE + '/rest/v1/library_routes?slug=eq.' + encodeURIComponent(lib) + '&select=slug,title,region,ride_type,kind,miles,meet,blurb', { headers: H }).then(function (r) { return r.json(); }),
+    fetch(BASE + '/rest/v1/rpc/get_library_line', { method: 'POST', headers: Object.assign({ 'Content-Type': 'application/json' }, H), body: JSON.stringify({ p_slug: lib }) }).then(function (r) { return r.json(); })
+  ]).then(function (res) {
+    var row = res[0] && res[0][0];
+    var line = res[1];
+    if (!row) { put('hint', 'That route is not in the library any more.'); return; }
+    var card = el('card'); if (card) card.style.display = '';
+    put('name', row.title);
+    put('info', row.miles + ' miles · ' + row.region + (row.kind === 'loop' ? ' · loop' : ''));
+    put('meet', 'Meet at ' + row.meet + '. ' + row.blurb);
+    var open = el('open');
+    if (open) { open.href = 'wayline://route?lib=' + encodeURIComponent(lib); open.style.display = ''; }
+    var play = el('play');
+    if (play) { play.href = 'https://play.google.com/store/apps/details?id=com.ridewithustwo.wayline&referrer=' + encodeURIComponent('lib=' + lib); play.style.display = ''; }
+    put('hint', 'A ready-made ride from the Tarmac & Trail route library. Press "Open in Tarmac & Trail" on your phone, or install the app and it picks the route up by itself.');
+    if (Array.isArray(line) && line.length && window.L) {
+      var oldMap = el('map');
+      if (oldMap) {
+        var fresh = oldMap.cloneNode(false);
+        oldMap.parentNode.replaceChild(fresh, oldMap);
+        var map = L.map(fresh, { scrollWheelZoom: false });
+        L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { attribution: '© OpenStreetMap contributors' }).addTo(map);
+        var pts = line.map(function (p) { return [p[0], p[1]]; });
+        var pl = L.polyline(pts, { color: '#e8590c', weight: 4 }).addTo(map);
+        L.marker(pts[0]).addTo(map).bindPopup('Meet at ' + row.meet);
+        map.fitBounds(pl.getBounds(), { padding: [30, 30] });
+      }
+      var maps = el('maps');
+      if (maps) { maps.href = 'https://www.google.com/maps/dir/?api=1&destination=' + line[0][0] + ',' + line[0][1]; maps.style.display = ''; }
+    }
+  }).catch(function () { put('hint', 'Could not load that route just now. Try again in a minute.'); });
+})();
+</script>
 </body>
 </html>
