@@ -116,6 +116,7 @@
     <div class="box"><b id="dist">0</b><span class="dim" id="distU">miles</span></div>
     <div class="box"><b id="time">0</b><span class="dim" id="timeL">riding time</span></div>
   </div>
+  <div class="box" id="rideBox" style="display:none;margin-top:8px"></div>
   <div class="box" id="hills" style="display:none;margin-top:8px">
     <div style="display:flex;justify-content:space-between;align-items:baseline"><span class="dim">Hills</span><span class="dim" id="climb"></span></div>
     <svg id="hillSvg" viewBox="0 0 300 70" preserveAspectRatio="none" style="width:100%;height:70px;display:block;margin-top:4px" aria-label="Height along the route"></svg>
@@ -450,6 +451,31 @@
   // ---- weather on the way: the forecast at spots along the route for when you'd get there ----
   // Asked straight from the browser (Open-Meteo needs no key), so it costs nothing against the planner's caps.
   const wxLayer = L.layerGroup().addTo(map);
+  // A ride sent over from the phone can carry its day, its times and its Moments (S.ride).
+  const momLayer = L.layerGroup().addTo(map);
+  const rideDay = (t) => new Date(t).toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
+  const rideClock = (t) => new Date(t).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
+  function rideDraw() {
+    momLayer.clearLayers();
+    const r = S.ride, box = $('rideBox');
+    if (!r || (!r.started && !(r.moments || []).length)) { box.style.display = 'none'; box.innerHTML = ''; return; }
+    box.style.display = 'block';
+    box.innerHTML = `<span class="dim">The ride you recorded</span>` + (r.started ? `<div style="margin-top:4px"><b>${esc(rideDay(r.started))}</b>${r.times && r.ended > r.started ? `<br><span class="dim">${rideClock(r.started)} to ${rideClock(r.ended)}, out for ${fmtTime((r.ended - r.started) / 1000)} with stops</span>` : ''}</div>` : '');
+    const ms = r.moments || [];
+    if (!ms.length) return;
+    const head = document.createElement('div'); head.className = 'dim'; head.style.marginTop = '8px'; head.textContent = ms.length === 1 ? '1 Moment' : ms.length + ' Moments'; box.appendChild(head);
+    ms.forEach((m, i) => {
+      const pos = m.lat.toFixed(5) + ', ' + m.lon.toFixed(5), when = r.times && m.t ? rideClock(m.t) : '';
+      const el = document.createElement('div'); el.style.maxWidth = '240px';
+      el.innerHTML = `<b>Moment ${i + 1}</b><div style="font-size:12.5px;margin:4px 0 6px">${m.note ? esc(m.note) + '<br>' : ''}${when ? when + '<br>' : ''}Map position ${pos}</div><button type="button" class="sm">Copy position</button>`;
+      el.querySelector('button').addEventListener('click', (ev) => { try { navigator.clipboard.writeText(pos); ev.target.textContent = 'Copied'; } catch (e) {} });
+      const mk = L.marker([m.lat, m.lon], { icon: L.divIcon({ className: '', html: `<div style="width:22px;height:22px;border-radius:50%;background:#3dd6c4;color:#06231f;border:2px solid #fff;font:700 12px/18px system-ui;text-align:center;box-shadow:0 1px 4px rgba(0,0,0,.5)">${i + 1}</div>`, iconSize: [22, 22], iconAnchor: [11, 11] }) }).bindPopup(el).addTo(momLayer);
+      const row = document.createElement('div'); row.style.cssText = 'display:flex;gap:8px;align-items:flex-start;margin-top:6px;cursor:pointer';
+      row.innerHTML = `<span style="flex:none;width:20px;height:20px;border-radius:50%;background:#3dd6c4;color:#06231f;font:700 11.5px/20px system-ui;text-align:center">${i + 1}</span><span style="font-size:13px">${esc(m.note || 'Moment')}<br><span class="dim" style="font-size:12px">${when ? when + ' · ' : ''}${pos}</span></span>`;
+      row.addEventListener('click', () => { map.setView([m.lat, m.lon], Math.max(map.getZoom(), 14)); mk.openPopup(); });
+      box.appendChild(row);
+    });
+  }
   let wxKey = '', wxTimer = null, wxData = null;
   const wxIcon = (c) => (c == null ? '·' : c === 0 ? '☀️' : c <= 2 ? '⛅' : c === 3 ? '☁️' : c <= 48 ? '🌫️' : c <= 57 ? '🌦️' : c <= 67 ? '🌧️' : c <= 77 ? '🌨️' : c <= 82 ? '🌧️' : c <= 86 ? '🌨️' : '⛈️');
   (function wxSetup() {
@@ -561,7 +587,7 @@
       <div class="facts"><span><b>${fmtDist(dist)}</b>${u}</span>${dur ? `<span><b>${fmtTime(dur)}</b> ${S.mode === 'walk' ? 'walking' : 'riding'}</span><span>Setting off <b>${clock(0)}</b></span><span>Back about <b>${clock(dur)}</b> plus stops</span>` : ''}</div>
       <svg viewBox="0 0 ${W} ${H}" style="width:100%;max-height:78mm;display:block;border:1px solid #999;border-radius:6px;margin-top:6px"><path d="${d}" fill="none" stroke="#000" stroke-width="3" stroke-linejoin="round" stroke-linecap="round"/>${dots}<text x="${W - 16}" y="26" text-anchor="middle" font-size="14" font-weight="700" font-family="system-ui">N</text><path d="M${W - 16},32v22M${W - 21},39l5,-7l5,7" fill="none" stroke="#000" stroke-width="1.5"/></svg>
       <div class="keep"><h3>Stops and shaping pins</h3><table><tr><th></th><th>Where</th><th>Map position</th><th>From the start</th><th>${dur ? 'Riding time' : ''}</th><th>${dur ? 'Clock' : ''}</th></tr>${table}</table></div>
-      ${fuel}${hills}${wx}
+      ${fuel}${hills}${wx}${S.ride && (S.ride.started || (S.ride.moments || []).length) ? `<div class="keep"><h3>The ride as recorded</h3>${S.ride.started ? `<div>${esc(rideDay(S.ride.started))}${S.ride.times && S.ride.ended > S.ride.started ? `, ${rideClock(S.ride.started)} to ${rideClock(S.ride.ended)} (out for ${fmtTime((S.ride.ended - S.ride.started) / 1000)} with stops)` : ''}</div>` : ''}${(S.ride.moments || []).length ? `<table><tr><th></th><th>Moment</th><th>Map position</th><th>${S.ride.times ? 'Time' : ''}</th></tr>${S.ride.moments.map((m, i) => `<tr><td>${i + 1}</td><td>${esc(m.note || 'Moment')}</td><td>${m.lat.toFixed(5)}, ${m.lon.toFixed(5)}</td><td>${S.ride.times && m.t ? rideClock(m.t) : ''}</td></tr>`).join('')}</table>` : ''}</div>` : ''}
       <div class="keep" style="break-before:page;page-break-before:always;padding-top:12mm"><h3>Notes</h3><div class="lines">${"<div></div>".repeat(14)}</div></div>
       <p style="margin-top:10px;font-size:11.5px">Planned with the Tarmac &amp; Trail Route Planner, tarmacandtrail.app/planner. Times are ${S.mode === 'walk' ? 'walking' : 'riding'} time only, so add your stops. Check the forecast again before you set off.</p>`;
     return true;
@@ -703,7 +729,7 @@
     { const n = S.locked ? 3 : S.route ? 2 : Math.min(S.pts.length, 1);
       $('guide').style.display = (S.route && S.pts.length > 3) || S.locked ? 'none' : 'block';
       ['g1', 'g2', 'g3'].forEach((g, k) => { const e = $(g); e.style.opacity = k < n ? .45 : 1; e.style.color = k === n ? 'var(--amber)' : ''; e.style.textDecoration = k < n ? 'line-through' : 'none'; }); }
-    fuelCheck(); hillCheck(); wxCheck();
+    fuelCheck(); hillCheck(); wxCheck(); rideDraw();
     $('hint').textContent = S.pts.length === 0 ? 'Click the map to drop your start.' : S.pts.length === 1 ? 'Click the map again for where you want to ride to.' : 'Click the map to add a pin. Drag the orange line to reshape the route.';
     try { localStorage.setItem('tt.plan', snap()); } catch (e) {}
   }
@@ -807,7 +833,7 @@
   $('loopBy').options[1].textContent = units === 'km' ? 'kilometres' : 'miles';
 
   $('undo').addEventListener('click', () => { const s = undo.pop(); if (!s) return; S = JSON.parse(s); reqId++; say(''); draw(); });
-  $('clear').addEventListener('click', () => { remember(); S.pts = []; S.route = null; S.locked = false; S.round = false; poiLayer.clearLayers(); setPoi(''); reqId++; say(''); draw(); });
+  $('clear').addEventListener('click', () => { remember(); S.pts = []; S.route = null; S.locked = false; S.round = false; S.ride = null; poiLayer.clearLayers(); setPoi(''); reqId++; say(''); draw(); });
   $('reverse').addEventListener('click', () => { remember(); S.pts = S.round ? [S.pts[0], ...S.pts.slice(1).reverse()] : S.pts.slice().reverse(); reroute(); });
   $('edit').addEventListener('click', () => {
     // Turn a GPX line into pins you can move: start, finish and a few evenly spaced shaping pins.
@@ -953,7 +979,7 @@
       const coords = c.filter((_, i) => i % step === 0 || i === c.length - 1).map((p) => [+p[0].toFixed(5), +p[1].toFixed(5)]);
       remember();
       reqId++;
-      S.locked = true; S.round = false;
+      S.locked = true; S.round = false; S.ride = null;
       S.pts = [{ lat: coords[0][0], lon: coords[0][1], kind: 'stop', name: 'Start' }, { lat: coords[coords.length - 1][0], lon: coords[coords.length - 1][1], kind: 'stop', name: 'Finish' }];
       S.route = { coords, legs: [coords.length - 1], dist: lineLen(coords), dur: 0 };
       const nm = doc.querySelector('trk > name, rte > name, metadata > name')?.textContent?.trim();
@@ -1006,10 +1032,13 @@
       const coords = (Array.isArray(row?.points) ? row.points : []).filter((p) => Array.isArray(p) && isFinite(p[0]) && isFinite(p[1]) && Math.abs(p[0]) <= 90 && Math.abs(p[1]) <= 180).map((p) => [+p[0], +p[1]]);
       if (coords.length < 2) throw new Error('gone');
       remember(); reqId++;
-      S.locked = true; S.round = false;
+      S.locked = true; S.round = false; S.ride = null;
       S.pts = [{ lat: coords[0][0], lon: coords[0][1], kind: 'stop', name: 'Start' }, { lat: coords[coords.length - 1][0], lon: coords[coords.length - 1][1], kind: 'stop', name: 'Finish' }];
       S.route = { coords, legs: [coords.length - 1], dist: lineLen(coords), dur: 0 };
       if (row.name) $('name').value = String(row.name).slice(0, 80);
+      { const x = row.extra && typeof row.extra === 'object' ? row.extra : null;
+        if (x) S.ride = { started: +x.started || 0, ended: +x.ended || 0, times: !!x.times,
+          moments: (Array.isArray(x.moments) ? x.moments : []).filter((m) => m && isFinite(m.lat) && isFinite(m.lon) && Math.abs(m.lat) <= 90 && Math.abs(m.lon) <= 180).slice(0, 60).map((m) => ({ lat: +m.lat, lon: +m.lon, t: +m.t || 0, note: String(m.note || '').slice(0, 200) })) }; }
       draw(); fit();
       try { history.replaceState(null, '', location.pathname); } catch (e) {}
     } catch (e) {
