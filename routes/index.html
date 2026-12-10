@@ -67,6 +67,7 @@ a{color:var(--accent)}
 <form id="addForm" onsubmit="return sendRoute(event)">
 <div class="grid">
 <label class="full">Your route (GPX file) *<input type="file" id="gpx" accept=".gpx" required></label>
+<label class="full chk"><input type="checkbox" id="hideHome" checked> Hide where I live: cut the first and last 1 km off the route (done on your device, before anything is sent)</label>
 <div class="full" id="gpxInfo"></div>
 <label>Route name *<input name="title" required maxlength="80" placeholder="e.g. Hartside and the North Pennines"></label>
 <label>Region *<select name="region" required><option value="">Choose...</option><option>North West England</option><option>Lake District</option><option>Yorkshire Dales</option><option>North York Moors</option><option>Peak District</option><option>North East England</option><option>Midlands</option><option>Wales</option><option>South West England</option><option>South East England</option><option>East of England</option><option>Scotland</option><option>Ireland</option><option>Europe</option></select></label>
@@ -110,14 +111,25 @@ c.onclick=()=>pick(r.slug);el.appendChild(c)});}
 function pick(s){sel=s;Object.entries(layers).forEach(([k,l])=>l.setStyle(k===s?{weight:6,opacity:1,color:'#ffb35c'}:{weight:3,opacity:.35,color:'#f28c28'}));map.fitBounds(layers[s].getBounds(),{padding:[30,30]});drawList();const c=document.getElementById('c-'+s);if(c)c.scrollIntoView({behavior:'smooth',block:'nearest'})}
 drawFilters();drawList();
 function hv(a,b){const r=Math.PI/180,d=Math.sin((b[0]-a[0])*r/2)**2+Math.cos(a[0]*r)*Math.cos(b[0]*r)*Math.sin((b[1]-a[1])*r/2)**2;return 12742*Math.asin(Math.sqrt(d))}
-let upLayer=null;
+let upLayer=null,cutLayer=null,upPts=null;
+// Privacy: the start and finish of a route are often someone's home. Cut CUT_KM off each end in the browser,
+// show it on the map, and upload a fresh GPX built from what's left (no times, no names), never the original file.
+const CUT_KM=1;
+function trimEnds(p){if(!document.getElementById('hideHome').checked)return p;let tot=0;const cum=[0];for(let i=1;i<p.length;i++){tot+=hv(p[i-1],p[i]);cum.push(tot)}
+if(tot<CUT_KM*3)return p;const out=p.filter((q,i)=>cum[i]>=CUT_KM&&cum[i]<=tot-CUT_KM);return out.length>=2?out:p}
+function drawUp(){const info=document.getElementById('gpxInfo');if(!upPts)return;const keep=trimEnds(upPts);
+if(upLayer)map.removeLayer(upLayer);if(cutLayer)map.removeLayer(cutLayer);
+cutLayer=keep!==upPts?L.polyline(upPts.map(q=>[q[0],q[1]]),{color:'#888',weight:4,dashArray:'4 6'}).addTo(map):null;
+upLayer=L.polyline(keep.map(q=>[q[0],q[1]]),{color:'#4fc3f7',weight:5}).addTo(map);map.fitBounds(upLayer.getBounds(),{padding:[30,30]});
+let km=0;for(let i=1;i<keep.length;i++)km+=hv(keep[i-1],keep[i]);routeMiles=Math.round(km*0.621);
+info.textContent=`Found your route: ${routeMiles} miles, shown in blue on the map above.`+(keep!==upPts?' The grey dashed ends near your start and finish will not be sent.':'')}
+function cleanGpx(p){const e=s=>String(s).replace(/[<>&"]/g,'');return '<?xml version="1.0" encoding="UTF-8"?>\n<gpx version="1.1" creator="Tarmac &amp; Trail" xmlns="http://www.topografix.com/GPX/1/1"><trk><name>'+e(document.querySelector('[name=title]').value||'Route')+'</name><trkseg>'+p.map(q=>`<trkpt lat="${q[0].toFixed(6)}" lon="${q[1].toFixed(6)}">${q[2]!=null&&!isNaN(q[2])?`<ele>${(+q[2]).toFixed(1)}</ele>`:''}</trkpt>`).join('')+'</trkseg></trk></gpx>'}
 document.getElementById('gpx').onchange=async e=>{const f=e.target.files[0];if(!f)return;const t=await f.text();const x=new DOMParser().parseFromString(t,'application/xml');
-let p=[...x.querySelectorAll('trkpt,rtept')].map(n=>[+n.getAttribute('lat'),+n.getAttribute('lon')]);const info=document.getElementById('gpxInfo');
-if(p.length<2){info.textContent='That file has no route in it. Try exporting it again as GPX.';return}
-let km=0;for(let i=1;i<p.length;i++)km+=hv(p[i-1],p[i]);
-if(upLayer)map.removeLayer(upLayer);upLayer=L.polyline(p,{color:'#4fc3f7',weight:5}).addTo(map);map.fitBounds(upLayer.getBounds(),{padding:[30,30]});
-routeMiles=Math.round(km*0.621);info.textContent=`Found your route: ${Math.round(km*0.621)} miles, shown in blue on the map above.`;
+let p=[...x.querySelectorAll('trkpt,rtept')].map(n=>{const el=n.querySelector('ele');return [+n.getAttribute('lat'),+n.getAttribute('lon'),el?+el.textContent:null]});const info=document.getElementById('gpxInfo');
+if(p.length<2){info.textContent='That file has no route in it. Try exporting it again as GPX.';upPts=null;return}
+upPts=p;drawUp();
 const loop=hv(p[0],p[p.length-1])<3;document.querySelector('[name=kind]').value=loop?'Loop':'One way'};
+document.getElementById('hideHome').onchange=drawUp;
 document.getElementById('photos').onchange=e=>{const th=document.getElementById('thumbs');th.innerHTML='';[...e.target.files].slice(0,8).forEach(f=>{const i=document.createElement('img');i.src=URL.createObjectURL(f);th.appendChild(i)});if(e.target.files.length>8)th.insertAdjacentHTML('beforeend','<span class="facts">Only the first 8 photos will be sent.</span>')};
 const SB_URL='https://vqtwjhzamqctgneibmws.supabase.co',SB_KEY='sb_publishable__-DIDBR0wSSNQ_QA1aXOeQ_r5-fwZKr';let sbc=null;
 async function sb(){if(sbc)return sbc;const m=await import('https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/+esm');sbc=m.createClient(SB_URL,SB_KEY);const {data}=await sbc.auth.getSession();if(!data.session){const r=await sbc.auth.signInAnonymously();if(r.error)throw r.error}return sbc}
@@ -127,12 +139,12 @@ async function sendRoute(e){e.preventDefault();const fm=e.target,msg=document.ge
 if(fm.website&&fm.website.value)return false;
 btn.disabled=true;msg.textContent='Sending...';
 try{const c=await sb();const uid=(await c.auth.getUser()).data.user.id;const id=crypto.randomUUID();const dir=uid+'/'+id+'/';
-const g=document.getElementById('gpx').files[0];let r=await c.storage.from('route-submissions').upload(dir+'route.gpx',g,{contentType:'application/gpx+xml'});if(r.error)throw r.error;
+if(!upPts)throw new Error('Please choose your GPX file first.');const g=new Blob([cleanGpx(trimEnds(upPts))],{type:'application/gpx+xml'});let r=await c.storage.from('route-submissions').upload(dir+'route.gpx',g,{contentType:'application/gpx+xml'});if(r.error)throw r.error;
 const photos=[...document.getElementById('photos').files].slice(0,8),paths=[];
 for(let n=0;n<photos.length;n++){msg.textContent=`Sending photo ${n+1} of ${photos.length}...`;const b=await shrink(photos[n]);const p=dir+'photo-'+(n+1)+'.jpg';r=await c.storage.from('route-submissions').upload(p,b,{contentType:'image/jpeg'});if(r.error)throw r.error;paths.push(p)}
 const v=n=>(fm[n]&&fm[n].value.trim())||null;
 r=await c.from('route_submissions').insert({user_id:uid,title:v('title'),region:v('region'),ride_type:v('type'),kind:v('kind'),meet:v('meet'),season:v('season'),ride_time:v('time'),level:v('level'),about:v('about'),stops:v('stops'),warnings:v('warnings'),by_name:v('by'),email:v('email'),miles:routeMiles,gpx_path:dir+'route.gpx',photo_paths:paths,agreed_own:true,agreed_share:true});if(r.error)throw r.error;
-fm.reset();document.getElementById('thumbs').innerHTML='';document.getElementById('gpxInfo').textContent='';if(upLayer){map.removeLayer(upLayer);upLayer=null}
+fm.reset();document.getElementById('thumbs').innerHTML='';document.getElementById('gpxInfo').textContent='';if(upLayer){map.removeLayer(upLayer);upLayer=null}if(cutLayer){map.removeLayer(cutLayer);cutLayer=null}upPts=null;
 msg.textContent="Thanks! We'll check your route and let you know when it's up.";}
 catch(err){msg.textContent='Sorry, that did not send: '+(err.message||err)}finally{btn.disabled=false}return false}
 
