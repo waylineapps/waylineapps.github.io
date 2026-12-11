@@ -118,6 +118,11 @@
     <div class="box"><b id="time">0</b><span class="dim" id="timeL">riding time</span></div>
   </div>
   <div class="box" id="rideBox" style="display:none;margin-top:8px"></div>
+  <div class="box" id="closures" style="display:none;margin-top:8px">
+    <span class="dim">Road closures</span>
+    <div id="clBody" style="margin-top:4px"></div>
+    <p class="dim" style="margin:6px 0 0;font-size:11.5px">For the day you set off (pick it under Weather). Closures from councils via the DfT D-TRO service. Contains public sector information licensed under the Open Government Licence v3.0. Not every closure is listed, so check signs on the day.</p>
+  </div>
   <div class="box" id="hills" style="display:none;margin-top:8px">
     <div style="display:flex;justify-content:space-between;align-items:baseline"><span class="dim">Hills</span><span class="dim" id="climb"></span></div>
     <svg id="hillSvg" viewBox="0 0 300 70" preserveAspectRatio="none" style="width:100%;height:70px;display:block;margin-top:4px" aria-label="Height along the route"></svg>
@@ -483,7 +488,7 @@
     const d = $('wxDay'), h = $('wxHour'), now = new Date();
     for (let i = 0; i < 7; i++) { const x = new Date(now.getFullYear(), now.getMonth(), now.getDate() + i); d.add(new Option(i === 0 ? 'Today' : i === 1 ? 'Tomorrow' : x.toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric' }), String(i))); }
     h.add(new Option('Now', 'now')); for (let i = 5; i <= 21; i++) h.add(new Option(String(i).padStart(2, '0') + ':00', String(i)));
-    d.addEventListener('change', () => { if (d.value !== '0' && h.value === 'now') h.value = '9'; wxShow(); });
+    d.addEventListener('change', () => { if (d.value !== '0' && h.value === 'now') h.value = '9'; wxShow(); clCheck(); });
     h.addEventListener('change', () => wxShow());
   })();
   function wxStart() {
@@ -588,7 +593,7 @@
       <div class="facts"><span><b>${fmtDist(dist)}</b>${u}</span>${dur ? `<span><b>${fmtTime(dur)}</b> ${S.mode === 'walk' ? 'walking' : 'riding'}</span><span>Setting off <b>${clock(0)}</b></span><span>Back about <b>${clock(dur)}</b> plus stops</span>` : ''}</div>
       <svg viewBox="0 0 ${W} ${H}" style="width:100%;max-height:78mm;display:block;border:1px solid #999;border-radius:6px;margin-top:6px"><path d="${d}" fill="none" stroke="#000" stroke-width="3" stroke-linejoin="round" stroke-linecap="round"/>${dots}<text x="${W - 16}" y="26" text-anchor="middle" font-size="14" font-weight="700" font-family="system-ui">N</text><path d="M${W - 16},32v22M${W - 21},39l5,-7l5,7" fill="none" stroke="#000" stroke-width="1.5"/></svg>
       <div class="keep"><h3>Stops and shaping pins</h3><table><tr><th></th><th>Where</th><th>Map position</th><th>From the start</th><th>${dur ? 'Riding time' : ''}</th><th>${dur ? 'Clock' : ''}</th></tr>${table}</table></div>
-      ${fuel}${hills}${wx}${S.ride && (S.ride.started || (S.ride.moments || []).length) ? `<div class="keep"><h3>The ride as recorded</h3>${S.ride.started ? `<div>${esc(rideDay(S.ride.started))}${S.ride.times && S.ride.ended > S.ride.started ? `, ${rideClock(S.ride.started)} to ${rideClock(S.ride.ended)} (out for ${fmtTime((S.ride.ended - S.ride.started) / 1000)} with stops)` : ''}</div>` : ''}${(S.ride.moments || []).length ? `<table><tr><th></th><th>Moment</th><th>Map position</th><th>${S.ride.times ? 'Time' : ''}</th></tr>${S.ride.moments.map((m, i) => `<tr><td>${i + 1}</td><td>${esc(m.note || 'Moment')}</td><td>${m.lat.toFixed(5)}, ${m.lon.toFixed(5)}</td><td>${S.ride.times && m.t ? rideClock(m.t) : ''}</td></tr>`).join('')}</table>` : ''}</div>` : ''}
+      ${clSheet()}${fuel}${hills}${wx}${S.ride && (S.ride.started || (S.ride.moments || []).length) ? `<div class="keep"><h3>The ride as recorded</h3>${S.ride.started ? `<div>${esc(rideDay(S.ride.started))}${S.ride.times && S.ride.ended > S.ride.started ? `, ${rideClock(S.ride.started)} to ${rideClock(S.ride.ended)} (out for ${fmtTime((S.ride.ended - S.ride.started) / 1000)} with stops)` : ''}</div>` : ''}${(S.ride.moments || []).length ? `<table><tr><th></th><th>Moment</th><th>Map position</th><th>${S.ride.times ? 'Time' : ''}</th></tr>${S.ride.moments.map((m, i) => `<tr><td>${i + 1}</td><td>${esc(m.note || 'Moment')}</td><td>${m.lat.toFixed(5)}, ${m.lon.toFixed(5)}</td><td>${S.ride.times && m.t ? rideClock(m.t) : ''}</td></tr>`).join('')}</table>` : ''}</div>` : ''}
       <div class="keep" style="break-before:page;page-break-before:always;padding-top:12mm"><h3>Notes</h3><div class="lines">${"<div></div>".repeat(14)}</div></div>
       <p style="margin-top:10px;font-size:11.5px">Planned with the Tarmac &amp; Trail Route Planner, tarmacandtrail.app/planner. Times are ${S.mode === 'walk' ? 'walking' : 'riding'} time only, so add your stops. Check the forecast again before you set off.</p>`;
     return true;
@@ -645,6 +650,88 @@
     if (i === 0) return 'Start';
     return p.kind === 'shape' ? 'Shaping pin ' + shapeTag(p) : 'Pin on the map';
   }
+
+  // ---- road closures on the route (councils via DfT D-TRO, copied nightly to our server; same as the app) ----
+  const closeLayer = L.layerGroup().addTo(map);
+  let clKey = '', clTimer = null, clList = [], clAll = false;
+  const CL_NEAR = 40, CL_CHUNK = 20000;
+  function clDay() { const t = new Date(wxStart() * 1000); return `${t.getFullYear()}-${String(t.getMonth() + 1).padStart(2, '0')}-${String(t.getDate()).padStart(2, '0')}`; }
+  function clWhen(c, day) {
+    const yr = String(new Date().getFullYear());
+    const f = (x) => new Date(x + 'T12:00:00').toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', ...(x.slice(0, 4) !== yr ? { year: 'numeric' } : {}) });
+    if (c.starts && c.starts > day) return `${f(c.starts)} to ${c.ends ? f(c.ends) : '?'}`;
+    return c.ends ? `until ${f(c.ends)}` : '';
+  }
+  const clXY = (la, lo, lat0) => [lo * 111320 * Math.cos(lat0 * Math.PI / 180), la * 110540];
+  function clSeg(p, a, b) { const dx = b[0] - a[0], dy = b[1] - a[1], L2 = dx * dx + dy * dy; const t = L2 ? Math.max(0, Math.min(1, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / L2)) : 0; return Math.hypot(p[0] - a[0] - t * dx, p[1] - a[1] - t * dy); }
+  async function clFind(coords, day) {
+    const pts = []; // one point every ~25 m
+    for (const q of coords) { const l = pts[pts.length - 1]; if (!l || hav(l, q) >= 25) pts.push(q); }
+    if (pts[pts.length - 1] !== coords[coords.length - 1]) pts.push(coords[coords.length - 1]);
+    const pieces = []; let cur = [pts[0]], d = 0;
+    for (let i = 1; i < pts.length; i++) { d += hav(pts[i - 1], pts[i]); cur.push(pts[i]); if (d >= CL_CHUNK) { pieces.push(cur); cur = [pts[i]]; d = 0; } }
+    if (cur.length > 1) pieces.push(cur);
+    const found = new Map(), pad = 0.001;
+    await Promise.all(pieces.map(async (pc) => {
+      const la = pc.map((q) => q[0]), lo = pc.map((q) => q[1]);
+      const { data, error } = await cloud.rpc('closures_near', { a_min_lat: Math.min(...la) - pad, a_min_lon: Math.min(...lo) - pad, a_max_lat: Math.max(...la) + pad, a_max_lon: Math.max(...lo) + pad, on_date: day });
+      if (error) throw error;
+      const lat0 = pc[0][0], segs = pc.map((q) => clXY(q[0], q[1], lat0));
+      for (const c of data || []) {
+        if (!c.ends || found.has(c.key)) continue; // temporary closures only
+        const hit = (c.closed || []).some((cl) => cl.l.some((ln) => ln.some(([a, b]) => { const p = clXY(a, b, lat0); for (let i = 1; i < segs.length; i++) if (clSeg(p, segs[i - 1], segs[i]) <= CL_NEAR) return true; return false; })));
+        if (hit) found.set(c.key, c);
+      }
+    }));
+    const seen = new Set(); // councils often file the same closure twice
+    return [...found.values()].sort((a, b) => (a.ends || '').localeCompare(b.ends || '')).filter((c) => { const k = `${(c.closed[0] && c.closed[0].d) || c.name}|${c.starts}|${c.ends}`; if (seen.has(k)) return false; seen.add(k); return true; });
+  }
+  function clCheck() {
+    const c = S.route?.coords ?? [];
+    if (c.length < 2) { clKey = ''; clList = []; clearTimeout(clTimer); closeLayer.clearLayers(); $('closures').style.display = 'none'; return; }
+    const day = clDay();
+    const key = day + ':' + c.length + ':' + c[0].join(',') + ':' + c[Math.floor(c.length / 2)].join(',') + ':' + c[c.length - 1].join(',');
+    if (key === clKey) return;
+    clKey = key; clearTimeout(clTimer); clAll = false;
+    $('closures').style.display = 'block';
+    $('clBody').innerHTML = '<span class="dim">Checking for road closures…</span>';
+    clTimer = setTimeout(async () => {
+      try { const list = await clFind(c, day); if (key !== clKey) return; clList = list; clShow(day); }
+      catch (e) { if (key !== clKey) return; clList = []; closeLayer.clearLayers(); $('clBody').innerHTML = '<span class="dim">Couldn\'t check road closures just now.</span>'; }
+    }, 600);
+  }
+  function clText(c, day) { return `<b>${esc(c.name || 'Road closure')}</b><span class="dim">${esc([c.what, clWhen(c, day)].filter(Boolean).join(' · '))}</span>`; }
+  function clShow(day) {
+    closeLayer.clearLayers();
+    const label = $('wxDay').selectedOptions[0]?.textContent || 'today';
+    if (!clList.length) { $('clBody').innerHTML = `<span style="color:#2bb673">✓</span> No road closures listed on this route for ${esc(label.toLowerCase() === 'today' ? 'today' : label)}.`; return; }
+    clList.forEach((c, k) => {
+      const pop = `<div style="max-width:240px">${clText(c, day).replace('</b>', '</b><br>')}</div>`;
+      for (const dv of c.div || []) for (const ln of dv.l) if (ln.length > 1) L.polyline(ln, { color: '#f5b014', weight: 4, opacity: .95, dashArray: '1 7', lineCap: 'round', interactive: false }).addTo(closeLayer);
+      for (const cl of c.closed || []) for (const ln of cl.l) {
+        if (ln.length > 1) { L.polyline(ln, { color: '#111', weight: 10, opacity: .55, interactive: false }).addTo(closeLayer); L.polyline(ln, { color: '#e5484d', weight: 6, opacity: 1, dashArray: '10 6', bubblingMouseEvents: false }).bindPopup(pop).addTo(closeLayer); }
+        else if (ln.length === 1) L.circleMarker(ln[0], { radius: 7, color: '#111', weight: 2, fillColor: '#e5484d', fillOpacity: 1, bubblingMouseEvents: false }).bindPopup(pop).addTo(closeLayer);
+      }
+    });
+    const n = clList.length, show = clAll ? clList : clList.slice(0, 4);
+    $('clBody').innerHTML = `<div style="color:#e5484d;font-weight:700">⚠ ${n} road closure${n > 1 ? 's' : ''} on this route</div>` +
+      show.map((c, k) => `<div data-cl="${k}" style="cursor:pointer;margin-top:6px;line-height:1.35">${clText(c, day).replace('</b>', '</b><br>')}</div>`).join('') +
+      (n > 4 && !clAll ? `<button class="sm" data-clall style="margin-top:6px">Show all ${n}</button>` : '') +
+      `<p class="dim" style="margin:6px 0 0;font-size:12px">Red dashes = closed. Orange dots = signed diversion. Click a closure to see it on the map.</p>`;
+    $('clBody').onclick = (ev) => {
+      if (ev.target.closest('[data-clall]')) { clAll = true; clShow(day); return; }
+      const el = ev.target.closest('[data-cl]'); if (!el) return;
+      const c = clList[+el.dataset.cl]; const ll = [];
+      for (const cl of c.closed || []) for (const ln of cl.l) ll.push(...ln);
+      if (ll.length) map.fitBounds(L.latLngBounds(ll), { padding: [80, 80], maxZoom: 16 });
+    };
+  }
+  function clSheet() {
+    if (!clList.length) return '';
+    const day = clDay();
+    return `<div class="keep"><h3>Road closures</h3><table>${clList.map((c) => `<tr><td>${esc(c.name || 'Road closure')}</td><td>${esc(c.what || '')}</td><td style="white-space:nowrap">${esc(clWhen(c, day))}</td></tr>`).join('')}</table><div style="font-size:11px;margin-top:3px">From councils via DfT D-TRO (Open Government Licence v3.0). Not every closure is listed: check signs on the day.</div></div>`;
+  }
+
   function draw() {
     const c = S.route?.coords ?? [];
     line.setLatLngs(c); lineCase.setLatLngs(c);
@@ -730,7 +817,7 @@
     { const n = S.locked ? 3 : S.route ? 2 : Math.min(S.pts.length, 1);
       $('guide').style.display = (S.route && S.pts.length > 3) || S.locked ? 'none' : 'block';
       ['g1', 'g2', 'g3'].forEach((g, k) => { const e = $(g); e.style.opacity = k < n ? .45 : 1; e.style.color = k === n ? 'var(--amber)' : ''; e.style.textDecoration = k < n ? 'line-through' : 'none'; }); }
-    fuelCheck(); hillCheck(); wxCheck(); rideDraw();
+    fuelCheck(); hillCheck(); wxCheck(); clCheck(); rideDraw();
     $('hint').textContent = S.pts.length === 0 ? 'Click the map to drop your start.' : S.pts.length === 1 ? 'Click the map again for where you want to ride to.' : 'Click the map to add a pin. Drag the orange line to reshape the route.';
     try { localStorage.setItem('tt.plan', snap()); } catch (e) {}
   }
