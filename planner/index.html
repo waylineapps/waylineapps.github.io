@@ -133,7 +133,7 @@
       <span style="display:flex;gap:6px"><select id="wxDay" style="width:auto;padding:6px 8px" aria-label="Day you set off"></select><select id="wxHour" style="width:auto;padding:6px 8px" aria-label="Time you set off"></select></span></div>
     <div id="wxRows" style="margin-top:6px"></div>
     <p class="dim" id="wxSum" style="margin:6px 0 0"></p>
-    <p class="dim" style="margin:4px 0 0;font-size:11.5px">Forecast for the time you would reach each spot. From Open-Meteo.</p>
+    <p class="dim" style="margin:4px 0 0;font-size:11.5px">Forecast for the time you would reach each spot. Data from MET Norway.</p>
   </div>
   <div id="msg" role="alert"></div>
   <div class="wrap" style="margin-top:10px">
@@ -455,7 +455,7 @@
   }
 
   // ---- weather on the way: the forecast at spots along the route for when you'd get there ----
-  // Asked straight from the browser (Open-Meteo needs no key), so it costs nothing against the planner's caps.
+  // From our own weather function (MET Norway data, cached on our server), not the planner's capped suppliers.
   const wxLayer = L.layerGroup().addTo(map);
   // A ride sent over from the phone can carry its day, its times and its Moments (S.ride).
   const momLayer = L.layerGroup().addTo(map);
@@ -508,7 +508,7 @@
         // A spot roughly every 25 miles, between 2 and 6 of them.
         const total = cum[cum.length - 1], n = total < 15000 ? 2 : Math.min(6, Math.max(3, Math.round(total / 40000) + 1)), pts = [];
         for (let k = 0, i = 0; k < n; k++) { const d = (total * k) / (n - 1); while (i < c.length - 1 && cum[i] < d) i++; pts.push({ lat: c[i][0], lon: c[i][1], d: cum[i] }); }
-        const r = await fetch('https://api.open-meteo.com/v1/forecast?latitude=' + pts.map((p) => p.lat.toFixed(2)).join(',') + '&longitude=' + pts.map((p) => p.lon.toFixed(2)).join(',') + '&hourly=temperature_2m,precipitation_probability,weather_code,wind_gusts_10m&forecast_days=7&timeformat=unixtime');
+        const r = await fetch(SUPABASE_URL + '/functions/v1/weather?lat=' + pts.map((p) => p.lat.toFixed(2)).join(',') + '&lon=' + pts.map((p) => p.lon.toFixed(2)).join(',') + '&wind=kmh');
         if (!r.ok) throw new Error('forecast ' + r.status);
         const j = await r.json(), list = Array.isArray(j) ? j : [j];
         if (key !== wxKey) return;
@@ -583,7 +583,7 @@
     const dots = rows.filter((r) => !(r.end && loop)).map((r, i) => `<circle cx="${X(r.lon)}" cy="${Y(r.lat)}" r="${r.shape ? 8 : 11}" fill="#fff" stroke="#000" stroke-width="${r.shape ? 1.2 : 2}"/><text x="${X(r.lon)}" y="${(+Y(r.lat) + (r.shape ? 3.5 : 4.5)).toFixed(1)}" text-anchor="middle" font-size="${r.shape ? 10 : 12}" font-weight="700" font-family="system-ui">${r.end ? 'F' : r.tag}</text>`).join('');
     const table = rows.map((r, i) => `<tr><td style="width:34px"><b>${r.tag}</b></td><td>${esc(r.name)}</td><td style="white-space:nowrap">${r.lat.toFixed(5)}, ${r.lon.toFixed(5)}</td><td>${fmtDist(r.d)}${u}</td><td>${dur ? (r.d > 0 ? fmtTime((dur * r.d) / dist) : '–') : ''}</td><td>${dur ? clock((dur * r.d) / dist) : ''}</td></tr>`).join('');
     const hills = $('hills').style.display !== 'none' ? `<div class="keep"><h3>Hills</h3><div>${esc($('climb').textContent)} · ${esc($('hillTop').textContent)}</div><svg viewBox="0 0 300 70" preserveAspectRatio="none" style="width:100%;height:70px;display:block;margin-top:4px">${$('hillSvg').innerHTML.replace(/rgba\(245,176,20,\.22\)/g, 'rgba(0,0,0,.12)').replace(/#f5b014/g, '#000')}</svg></div>` : '';
-    const wx = $('wx').style.display !== 'none' ? `<div class="keep"><h3>Weather on the way</h3>${$('wxRows').innerHTML}<div style="margin-top:4px">${esc($('wxSum').textContent)} Forecast from Open-Meteo, checked ${new Date().toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}.</div></div>` : '';
+    const wx = $('wx').style.display !== 'none' ? `<div class="keep"><h3>Weather on the way</h3>${$('wxRows').innerHTML}<div style="margin-top:4px">${esc($('wxSum').textContent)} Forecast data from MET Norway, checked ${new Date().toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}.</div></div>` : '';
     const fuel = parseFloat($('range').value) > 0 && $('fuelMsg').textContent ? `<div class="keep"><h3>Fuel</h3><div>${esc($('fuelMsg').textContent)}</div></div>` : '';
     const kinds = [$('twisty').selectedOptions[0]?.textContent, $('round').checked || loop ? 'finishes back at the start' : ''].filter(Boolean).join(', ');
     const day = new Date(t0 * 1000).toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
