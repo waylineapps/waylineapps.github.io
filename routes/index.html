@@ -46,6 +46,7 @@ a{color:var(--accent)}
 .ewrap #map{height:calc(100vh - 40px);max-height:760px;position:sticky;top:20px;margin:0;max-width:none}
 .mi{background:#fff;color:#111;border-radius:999px;padding:3px 9px;font-weight:700;font-size:13px;box-shadow:0 1px 4px #0008;white-space:nowrap;border:2px solid #fff;transform:translate(-50%,-130%);display:inline-block;cursor:pointer}
 .arr{display:inline-block;color:#111;background:#ffb35c;border:2px solid #fff;border-radius:999px;width:20px;height:20px;line-height:15px;text-align:center;font-size:13px;font-weight:900;box-shadow:0 1px 3px #0008}
+.gp a{display:block;padding:5px 2px;color:#111;font-weight:700;text-decoration:none;border-bottom:1px solid #eee}.gp a:hover{color:#c96a10}.gp a span{color:#777;font-weight:400}.gp small{display:block;color:#777;margin-top:4px}
 .mi.sel{background:var(--accent);border-color:#fff}.leaflet-div-icon.mib{background:none;border:0}
 .empty{color:var(--muted);padding:20px;background:var(--card);border:1px solid var(--line);border-radius:12px}
 @media(max-width:860px){.ewrap{grid-template-columns:1fr}.ewrap #map{position:relative;top:0;height:380px;order:-1}}
@@ -124,7 +125,7 @@ while(left.length){const r=left.shift(),pr=map.latLngToContainerPoint(r.line[0])
 for(let i=left.length-1;i>=0;i--){if(map.latLngToContainerPoint(left[i].line[0]).distanceTo(pr)<48){g.push(left[i]);left.splice(i,1)}}
 g.forEach(x=>{const m=bubbles[x.slug];if(g.length>1&&x.slug!==sel){if(map.hasLayer(m))map.removeLayer(m)}else if(!map.hasLayer(m))m.addTo(map)});
 if(g.length>1){const lat=g.reduce((t,x)=>t+x.line[0][0],0)/g.length,lon=g.reduce((t,x)=>t+x.line[0][1],0)/g.length;
-const c=L.marker([lat,lon],{icon:L.divIcon({className:'mib',html:`<span class="mi">${g.length} routes</span>`,iconSize:[0,0]})}).bindTooltip(g.map(x=>x.title).join('<br>'));
+const c=L.marker([lat,lon],{icon:L.divIcon({className:'mib',html:`<span class="mi">${g.length} routes</span>`,iconSize:[0,0]})}).bindPopup(`<div class="gp">${g.map(x=>`<a href="#" onclick="pick('${x.slug}');return false">${x.title} <span>${x.miles} mi</span></a>`).join('')}<small>Click a route, or click the bubble to zoom in</small></div>`,{autoPan:false,closeButton:false,offset:[0,-22]});c.on('mouseover',()=>c.openPopup());
 c.on('click',()=>map.fitBounds(L.featureGroup(g.map(x=>layers[x.slug])).getBounds(),{padding:[40,40]}));groups.addLayer(c)}}}
 map.on('zoomend',cluster);
 function drawMap(fit){const v=shown();R.forEach(r=>{const on=v.includes(r);[layers[r.slug],bubbles[r.slug]].forEach(l=>{if(on&&!map.hasLayer(l))l.addTo(map);if(!on&&map.hasLayer(l))map.removeLayer(l)})});
