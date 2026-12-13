@@ -50,6 +50,7 @@ a{color:var(--accent)}
 .mi.sel{background:var(--accent);border-color:#fff}.leaflet-div-icon.mib{background:none;border:0}
 .empty{color:var(--muted);padding:20px;background:var(--card);border:1px solid var(--line);border-radius:12px}
 @media(max-width:860px){.ewrap{grid-template-columns:1fr}.ewrap #map{position:relative;top:0;height:380px;order:-1}}
+.heatbtn{font:700 13px system-ui,sans-serif;padding:6px 10px;border-radius:10px;border:1px solid #888;background:#fff;color:#111;cursor:pointer;box-shadow:0 1px 4px rgba(0,0,0,.3)}.heatbtn.on{background:#f28c28;border-color:#f28c28}.heatnote{max-width:280px;font:12px system-ui,sans-serif;color:#111;background:rgba(255,255,255,.92);padding:6px 8px;border-radius:8px}
 </style></head><body>
 <header>
 <a href="/" style="display:inline-block;margin-bottom:8px;color:#9AA3B2;font-size:15px;text-decoration:none">&larr; Back to Tarmac &amp; Trail</a>
@@ -190,4 +191,23 @@ fm.reset();document.getElementById('thumbs').innerHTML='';document.getElementByI
 msg.textContent="Thanks! We'll check your route and let you know when it's up.";}
 catch(err){msg.textContent='Sorry, that did not send: '+(err.message||err)}finally{btn.disabled=false}return false}
 
+
+// 13 Dec 2026: riders' heatmap ("Popular roads"). Squares 3+ riders went through (supabase/heatmap.sql heat_cells).
+(function(){
+  let heatLayer=null,on=false,loaded=null;
+  const note=L.DomUtil.create('div','heatnote');note.style.display='none';
+  const NoteCtl=L.Control.extend({options:{position:'bottomleft'},onAdd(){L.DomEvent.disableClickPropagation(note);return note}});map.addControl(new NoteCtl());
+  function loadScript(){return loaded||(loaded=new Promise((ok,bad)=>{const sc=document.createElement('script');sc.src='https://unpkg.com/leaflet.heat@0.2.0/dist/leaflet-heat.js';sc.onload=ok;sc.onerror=bad;document.head.appendChild(sc)}))}
+  async function cells(){const r=await fetch(SB_URL+'/rest/v1/rpc/heat_cells',{method:'POST',headers:{apikey:SB_KEY,Authorization:'Bearer '+SB_KEY,'Content-Type':'application/json'},body:JSON.stringify({w:-9,s:49,e:2.5,n:61})});if(!r.ok)throw new Error('heat '+r.status);return r.json()}
+  const Ctl=L.Control.extend({options:{position:'topleft'},onAdd(){const b=L.DomUtil.create('button','heatbtn');b.type='button';b.textContent='Popular roads';L.DomEvent.disableClickPropagation(b);
+    b.onclick=async()=>{on=!on;b.classList.toggle('on',on);b.textContent=on?'Popular roads: on':'Popular roads';
+      if(!on){if(heatLayer)map.removeLayer(heatLayer);note.style.display='none';return}
+      try{await loadScript();if(!heatLayer){const c=await cells();
+          if(!c.length){note.textContent='Not enough riders on the heatmap yet. Riders can add their rides in the Tarmac & Trail app (Settings, Your data).';note.style.display='block';on=false;b.classList.remove('on');b.textContent='Popular roads';return}
+          heatLayer=L.heatLayer(c.map(x=>[x.lat,x.lon,Math.min(1,x.riders/10)]),{radius:10,blur:12,minOpacity:.35,maxZoom:13,gradient:{0.2:'#6B2BD9',0.5:'#E0457B',0.8:'#FF8A2A',1:'#FFE45C'}})}
+        heatLayer.addTo(map);note.textContent='Brighter = more riders. A road only shows once 3 or more riders have used it.';note.style.display='block'}
+      catch(e){note.textContent='Couldn\'t load popular roads just now.';note.style.display='block'}};
+    return b}});
+  map.addControl(new Ctl());
+})();
 </script></body></html>
