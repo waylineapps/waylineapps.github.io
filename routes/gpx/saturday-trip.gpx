@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <gpx version="1.1" creator="Tarmac and Trail" xmlns="http://www.topografix.com/GPX/1/1">
-<metadata><name>saturday trip</name><desc>Planned and ridden by Ride With Us Two. Meet at Junction 3 (Brimmicroft Roundabout). Free to use and share. tarmacandtrail.app</desc></metadata>
+<metadata><name>Saturday trip</name><desc>Planned and ridden by Ride With Us Two. Meet at Junction 3 (Brimmicroft Roundabout). Free to use and share. tarmacandtrail.app</desc></metadata>
 <wpt lat="53.721040" lon="-2.583480"><name>Start: Junction 3 (Brimmicroft Roundabout)</name></wpt>
-<trk><name>saturday trip</name><trkseg>
+<trk><name>Saturday trip</name><trkseg>
 <trkpt lat="53.721040" lon="-2.583480"/>
 <trkpt lat="53.721270" lon="-2.583350"/>
 <trkpt lat="53.721900" lon="-2.582830"/>

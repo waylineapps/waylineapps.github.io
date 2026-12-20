@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <gpx version="1.1" creator="Tarmac and Trail" xmlns="http://www.topografix.com/GPX/1/1">
-<metadata><name>Chorley short loop</name><desc>Planned and ridden by Ride With Us Two. Meet at Charnock Richard Services. Free to use and share. tarmacandtrail.app</desc></metadata>
+<metadata><name>Chorley test ride</name><desc>Planned and ridden by Ride With Us Two. Meet at Charnock Richard Services. Free to use and share. tarmacandtrail.app</desc></metadata>
 <wpt lat="53.632230" lon="-2.690870"><name>Start: Charnock Richard Services</name></wpt>
-<trk><name>Chorley short loop</name><trkseg>
+<trk><name>Chorley test ride</name><trkseg>
 <trkpt lat="53.632230" lon="-2.690870"/>
 <trkpt lat="53.630220" lon="-2.690130"/>
 <trkpt lat="53.629650" lon="-2.689870"/>

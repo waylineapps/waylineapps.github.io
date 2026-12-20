@@ -701,7 +701,13 @@
       catch (e) { if (key !== clKey) return; clList = []; closeLayer.clearLayers(); $('clBody').innerHTML = '<span class="dim">Couldn\'t check road closures just now.</span>'; }
     }, 600);
   }
-  function clText(c, day) { return `<b>${esc(c.name || 'Road closure')}</b><span class="dim">${esc([c.what, clWhen(c, day)].filter(Boolean).join(' · '))}</span>`; }
+  // Council names can be raw codes like "License (Other) on X Road": show plain words instead.
+  function clName(c) {
+    let n = String(c.name || '').trim();
+    n = n.replace(/^licen[cs]e\s*(\([^)]*\))?\s*(on|at|in)?\s*/i, 'Works on ').replace(/\s*\(other\)\s*/gi, ' ').replace(/\blicense\b/gi, 'licence').replace(/\s+/g, ' ').trim();
+    return !n || /^works on$/i.test(n) ? 'Road closure' : n;
+  }
+  function clText(c, day) { return `<b>${esc(clName(c))}</b><span class="dim">${esc([c.what, clWhen(c, day)].filter(Boolean).join(' · '))}</span>`; }
   function clShow(day) {
     closeLayer.clearLayers();
     const label = $('wxDay').selectedOptions[0]?.textContent || 'today';
@@ -730,7 +736,7 @@
   function clSheet() {
     if (!clList.length) return '';
     const day = clDay();
-    return `<div class="keep"><h3>Road closures</h3><table>${clList.map((c) => `<tr><td>${esc(c.name || 'Road closure')}</td><td>${esc(c.what || '')}</td><td style="white-space:nowrap">${esc(clWhen(c, day))}</td></tr>`).join('')}</table><div style="font-size:11px;margin-top:3px">From councils via DfT D-TRO (Open Government Licence v3.0). Not every closure is listed: check signs on the day.</div></div>`;
+    return `<div class="keep"><h3>Road closures</h3><table>${clList.map((c) => `<tr><td>${esc(clName(c))}</td><td>${esc(c.what || '')}</td><td style="white-space:nowrap">${esc(clWhen(c, day))}</td></tr>`).join('')}</table><div style="font-size:11px;margin-top:3px">From councils via DfT D-TRO (Open Government Licence v3.0). Not every closure is listed: check signs on the day.</div></div>`;
   }
 
   function draw() {
