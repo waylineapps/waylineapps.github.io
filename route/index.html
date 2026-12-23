@@ -28,13 +28,14 @@
   <div class="dim" id="meet"></div>
   <a class="btn main" id="open" href="#" style="display:none">Open in Tarmac &amp; Trail</a>
   <a class="btn ghost" id="play" href="#" style="display:none">Get Tarmac &amp; Trail on Google Play</a>
+  <a class="btn ghost" id="appstore" href="https://apps.apple.com/gb/app/id6829769357" style="display:none">Get Tarmac &amp; Trail on the App Store</a>
   <div id="qrbox" style="display:none;text-align:center;padding:14px;border:1px solid #2c3038;border-radius:12px;margin:8px 0">
     <div style="font-weight:700;margin-bottom:6px">Scan with your phone to open this route in Tarmac &amp; Trail</div>
     <div id="qr" style="background:#fff;border-radius:12px;padding:10px;display:inline-block;line-height:0"></div>
-    <div style="color:#a3a9b4;font-size:14px;margin-top:6px">Point your phone camera at the code and the route opens in the app (or the Play Store if it isn't installed yet).</div>
+    <div style="color:#a3a9b4;font-size:14px;margin-top:6px">Point your phone camera at the code and the route opens in the app (if it isn't installed yet, the page has the store links).</div>
   </div>
   <a class="btn ghost" id="maps" href="#" style="display:none">Directions to the meet point</a>
-  <p class="dim" id="hint" style="display:none">Don't have the app? Install it from Google Play, then open it: this route will be waiting for you.</p>
+  <p class="dim" id="hint" style="display:none">Don't have the app? Install it, then come back to this page and press Open in Tarmac &amp; Trail.</p>
 </div>
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" integrity="sha384-cxOPjt7s7Iz04uaHJceBmS+qpjv2JkIHNVcuOrM+YHwZOmJGBXI00mdUXEq65HTH" crossorigin=""></script>
 <script src="https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.js" integrity="sha384-8FWZA6BGMXhsfO+BLtrJK0We6gg5o1JyO8xQm6peWDEUs17ACA5ziE/NIAkl9z2k" crossorigin=""></script>
@@ -49,6 +50,7 @@
 
   const play = 'https://play.google.com/store/apps/details?id=' + PKG + '&referrer=' + encodeURIComponent('route=' + token);
   const android = /android/i.test(navigator.userAgent);
+  const iphone = /iphone|ipad|ipod/i.test(navigator.userAgent);
   function km(pts) {
     let d = 0;
     for (let i = 1; i < pts.length; i++) {
@@ -86,8 +88,14 @@
         $('open').href = 'intent://route?t=' + token + '#Intent;scheme=wayline;package=' + PKG + ';S.browser_fallback_url=' + encodeURIComponent(play) + ';end';
         $('open').style.display = 'block';
       }
+      if (iphone) {
+        $('open').href = 'wayline://route?t=' + token;
+        $('open').style.display = 'block';
+      }
       $('play').href = play;
-      $('play').style.display = 'block';
+      if (!iphone) $('play').style.display = 'block';
+      if (!android) $('appstore').style.display = 'block';
+      if (android) $('hint').textContent = "Don't have the app? Install it from Google Play, then open it: this route will be waiting for you.";
       $('hint').style.display = 'block';
     } catch (e) { $('name').textContent = 'Couldn\'t load the route. Check you have signal and try again.'; }
   }
@@ -118,8 +126,9 @@
     var open = el('open');
     if (open) { open.href = 'wayline://route?lib=' + encodeURIComponent(lib); open.style.display = ''; }
     var play = el('play');
-    if (play) { play.href = 'https://play.google.com/store/apps/details?id=com.ridewithustwo.wayline&referrer=' + encodeURIComponent('lib=' + lib); play.style.display = ''; }
-    put('hint', 'A ready-made ride from the Tarmac & Trail route library. Press "Open in Tarmac & Trail" on your phone, or install the app and it picks the route up by itself.');
+    if (play) { play.href = 'https://play.google.com/store/apps/details?id=com.ridewithustwo.wayline&referrer=' + encodeURIComponent('lib=' + lib); if (!/iphone|ipad|ipod/i.test(navigator.userAgent)) play.style.display = ''; }
+    if (!/android/i.test(navigator.userAgent)) el('appstore').style.display = '';
+    put('hint', 'A ready-made ride from the Tarmac & Trail route library. Press "Open in Tarmac & Trail" on your phone. ' + (/android/i.test(navigator.userAgent) ? 'If you install the app first, it picks the route up by itself.' : 'No app yet? Install it, then come back to this page and press it.'));
     if (Array.isArray(line) && line.length && window.L) {
       var oldMap = el('map');
       if (oldMap) {
