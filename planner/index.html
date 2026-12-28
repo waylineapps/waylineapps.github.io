@@ -52,6 +52,11 @@
   .pin { border-radius: 50%; display: grid; place-items: center; font-weight: 800; font-size: 13px; background: var(--amber); color: #111; border: 2px solid #111; box-shadow: 0 1px 5px rgba(0,0,0,.6); }
   .pin.s { background: var(--green); } .pin.f { background: var(--red); color: #fff; }
   .pin.sh { background: #fff; border: 3px solid var(--amber); }
+  .stopsel { display: flex; gap: 6px; margin-top: 6px; }
+  #pts li { flex-wrap: wrap; }
+  #pts .stopsel { flex: 0 0 calc(100% - 34px); margin: -2px 0 2px 34px; }
+  .stopsel select { width: auto; flex: 1; min-width: 0; padding: 5px 6px; font-size: 13px; border-radius: 8px; }
+  .tag { position: absolute; top: 29px; left: 50%; transform: translateX(-50%); background: #111; color: #fff; border: 1px solid var(--amber); border-radius: 9px; padding: 0 6px; font: 700 11.5px/17px system-ui; white-space: nowrap; }
   .poi { border-radius: 50%; display: grid; place-items: center; font-size: 15px; background: #111; border: 2px solid var(--amber); box-shadow: 0 1px 5px rgba(0,0,0,.6); }
   .leaflet-popup-content-wrapper, .leaflet-popup-tip { background: var(--card); color: var(--text); }
   .leaflet-popup-content { margin: 12px 14px; font-size: 14px; }
@@ -100,6 +105,7 @@
       <li id="g1"><b>Start:</b> search for a place below, or click the map.</li>
       <li id="g2"><b>Finish:</b> click the map again, or tick "Finish back at the start" for a round trip.</li>
       <li id="g3"><b>Make it yours:</b> add more pins, or drag the orange line onto roads you like.</li>
+      <li id="g4"><b>Brew stops:</b> any pin between the start and finish can be a timed stop. Pick how long in the list, or click the pin.</li>
     </ol>
     <p class="dim" style="margin:8px 0 0">No idea where to go? Drop a start, then press <b>Make a loop</b> further down.</p>
   </div>
@@ -134,7 +140,7 @@
       <span style="display:flex;gap:6px"><select id="wxDay" style="width:auto;padding:6px 8px" aria-label="Day you set off"></select><select id="wxHour" style="width:auto;padding:6px 8px" aria-label="Time you set off"></select></span></div>
     <div id="wxRows" style="margin-top:6px"></div>
     <p class="dim" id="wxSum" style="margin:6px 0 0"></p>
-    <p class="dim" style="margin:4px 0 0;font-size:11.5px">Forecast for the time you would reach each spot. Data from MET Norway.</p>
+    <p class="dim" style="margin:4px 0 0;font-size:11.5px">Forecast for the time you would reach each spot, timed stops included. Data from MET Norway.</p>
   </div>
   <div id="msg" role="alert"></div>
   <div class="wrap" style="margin-top:10px">
@@ -209,7 +215,7 @@
 
   <h2>Stops along the way</h2>
   <div class="wrap" id="cats"></div>
-  <p class="dim" style="margin:8px 0 0">Shows places a short detour from your route. Click one on the map to add it as a stop.</p>
+  <p class="dim" style="margin:8px 0 0">Shows places a short detour from your route. Click one on the map to add it as a stop, then set how long you're stopping under Your route.</p>
 
   <h2>Send and save</h2>
   <input type="text" id="name" placeholder="Name this ride" maxlength="80">
@@ -361,6 +367,35 @@
   const snap = () => JSON.stringify(S);
   function remember() { undo.push(snap()); if (undo.length > 40) undo.shift(); }
   const stops = () => S.pts.filter((p) => p.kind === 'stop');
+  // Timed stops, the same choices as the phone app: how long (mins) and what for (icon).
+  const STOP_MINS = [10, 15, 20, 30, 45, 60];
+  const STOP_FOR = [['', 'Just a stop'], ['☕', '☕ Café or brew'], ['⛽', '⛽ Fuel'], ['🍴', '🍴 Food'], ['🅿️', '🅿️ Parking'], ['🚻', '🚻 Toilets'], ['🏍', '🏍 Bike shop'], ['🏧', '🏧 Cash'], ['🛏', '🛏 Hotel']];
+  // The first pin is the start, and the last one is the finish unless you're riding back to the start.
+  const isMid = (p) => { const i = S.pts.indexOf(p); return i > 0 && (S.round || i < S.pts.length - 1); };
+  /** The real stops on the way, with where each one is on the line (i = place in the route's points). */
+  const midStops = () => S.pts.map((p, k) => ({ p, i: S.route?.legs?.[k - 1] ?? -1 })).filter((x) => x.p.kind === 'stop' && isMid(x.p));
+  const stopSecs = (before = Infinity) => midStops().reduce((a, x) => a + (x.i < before ? (x.p.mins || 0) * 60 : 0), 0);
+  const stopTag = (p) => (isMid(p) && p.kind === 'stop' ? [p.icon, p.mins ? p.mins + ' min' : ''].filter(Boolean).join(' ') : '');
+  function setStop(p, patch) { remember(); Object.assign(p, patch); draw(); }
+  /** The two drop-downs for a pin: how long, and what for. */
+  function stopPicker(p) {
+    const el = document.createElement('div'); el.className = 'stopsel';
+    const how = document.createElement('select'), why = document.createElement('select');
+    how.setAttribute('aria-label', 'How long you stop here'); why.setAttribute('aria-label', 'What the stop is for');
+    how.add(new Option('Stop, no set time', '0'));
+    STOP_MINS.forEach((m) => how.add(new Option(`Stop for ${m} min`, String(m))));
+    how.add(new Option('Just pass through', 'pass'));
+    STOP_FOR.forEach(([v, t]) => why.add(new Option(t, v)));
+    how.value = p.kind === 'shape' ? 'pass' : String(p.mins || 0); why.value = p.icon || '';
+    why.style.display = p.kind === 'shape' ? 'none' : '';
+    how.addEventListener('change', () => {
+      const pass = how.value === 'pass'; why.style.display = pass ? 'none' : ''; if (pass) why.value = '';
+      setStop(p, pass ? { kind: 'shape', mins: 0, icon: '', fuel: false } : { kind: 'stop', mins: +how.value });
+    });
+    why.addEventListener('change', () => setStop(p, { icon: why.value, fuel: why.value === '⛽' }));
+    el.append(how, why);
+    return el;
+  }
 
   // ---- sign-in (anonymous, the same as the phone app) and server calls ----
   let signing = null;
@@ -508,7 +543,7 @@
         const cum = [0]; for (let i = 1; i < c.length; i++) cum.push(cum[i - 1] + hav(c[i - 1], c[i]));
         // A spot roughly every 25 miles, between 2 and 6 of them.
         const total = cum[cum.length - 1], n = total < 15000 ? 2 : Math.min(6, Math.max(3, Math.round(total / 40000) + 1)), pts = [];
-        for (let k = 0, i = 0; k < n; k++) { const d = (total * k) / (n - 1); while (i < c.length - 1 && cum[i] < d) i++; pts.push({ lat: c[i][0], lon: c[i][1], d: cum[i] }); }
+        for (let k = 0, i = 0; k < n; k++) { const d = (total * k) / (n - 1); while (i < c.length - 1 && cum[i] < d) i++; pts.push({ lat: c[i][0], lon: c[i][1], d: cum[i], i }); }
         const r = await fetch(SUPABASE_URL + '/functions/v1/weather?lat=' + pts.map((p) => p.lat.toFixed(2)).join(',') + '&lon=' + pts.map((p) => p.lon.toFixed(2)).join(',') + '&wind=kmh');
         if (!r.ok) throw new Error('forecast ' + r.status);
         const j = await r.json(), list = Array.isArray(j) ? j : [j];
@@ -528,7 +563,7 @@
     let rows = `<div class="dim" style="${grid};font-size:12px"><span></span><span></span><span></span><span>Rain</span><span>Gusts</span></div>`;
     let wet = null, cold = null, gust = 0, missing = 0, wets = 0;
     pts.forEach((p, k) => {
-      const t = t0 + (total ? (dur * p.d) / total : 0), h = hourly[k], i = h.time ? Math.round((t - h.time[0]) / 3600) : -1;
+      const t = t0 + (total ? (dur * p.d) / total : 0) + stopSecs(p.i), h = hourly[k], i = h.time ? Math.round((t - h.time[0]) / 3600) : -1;
       const when = new Date(t * 1000).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
       const where = k === 0 ? 'Start' : k === pts.length - 1 ? 'Finish' : fmtDist(p.d) + (mph ? ' mi' : ' km');
       if (i < 0 || i >= h.time.length || h.temperature_2m?.[i] == null) { missing++; rows += `<div style="${grid}"><span class="dim">${when}</span><span>${where}</span><span class="dim">–</span><span></span><span></span></div>`; return; }
@@ -558,16 +593,19 @@
     const t0 = wxStart(), clock = (sec) => new Date((t0 + sec) * 1000).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
     // Named stops and hand-dropped stops, with how far along the route each one is.
     const rows = [];
-    if (!S.locked) S.pts.forEach((p, i) => {
+    if (!S.locked || S.pts.length > 2) S.pts.forEach((p, i) => {
+      if (S.locked && i === S.pts.length - 1) return;
       const at = i === 0 ? 0 : S.route.legs?.[i - 1];
       if (i > 0 && !(at > 0 && at < c.length)) return;
       if (p.kind !== 'stop') { rows.push({ name: 'Shaping pin, the route bends here', d: cum[at] * k, lat: c[at][0], lon: c[at][1], shape: true }); return; }
-      rows.push({ name: pinName(p, i) + (p.fuel ? ' (fuel)' : ''), d: cum[at] * k, lat: c[at][0], lon: c[at][1] });
+      rows.push({ name: pinName(p, i) + (p.fuel ? ' (fuel)' : '') + (isMid(p) && p.mins ? `, ${p.mins} min stop` : ''), mins: isMid(p) ? p.mins || 0 : 0, d: cum[at] * k, lat: c[at][0], lon: c[at][1] });
     });
     if (!rows.length) rows.push({ name: 'Start', d: 0, lat: c[0][0], lon: c[0][1] });
     const loop = hav(c[0], c[c.length - 1]) < 300;
     rows.push({ name: loop ? 'Back at the start' : rows.length > 1 && !S.round ? 'Finish' : 'Finish', d: dist, lat: c[c.length - 1][0], lon: c[c.length - 1][1], end: true });
     if (rows.length > 2 && !loop && Math.abs(rows[rows.length - 2].d - dist) < 200) rows.splice(rows.length - 1, 1); // last stop is the finish
+    // Clock times allow for the timed stops before each place.
+    let wait = 0; rows.forEach((r) => { r.wait = wait; wait += (r.mins || 0) * 60; });
     // Stops are numbered, shaping pins lettered, so the outline and the table match.
     let nStop = 0, nShape = 0;
     rows.forEach((r, i) => { r.tag = i === 0 ? 'S' : r.end ? (loop ? 'S' : 'F') : r.shape ? String.fromCharCode(97 + nShape++) : String(++nStop); });
@@ -582,7 +620,7 @@
     let d = ''; for (let i = 0; i < c.length; i += step) d += (i ? 'L' : 'M') + X(c[i][1]) + ',' + Y(c[i][0]);
     d += 'L' + X(c[c.length - 1][1]) + ',' + Y(c[c.length - 1][0]);
     const dots = rows.filter((r) => !(r.end && loop)).map((r, i) => `<circle cx="${X(r.lon)}" cy="${Y(r.lat)}" r="${r.shape ? 8 : 11}" fill="#fff" stroke="#000" stroke-width="${r.shape ? 1.2 : 2}"/><text x="${X(r.lon)}" y="${(+Y(r.lat) + (r.shape ? 3.5 : 4.5)).toFixed(1)}" text-anchor="middle" font-size="${r.shape ? 10 : 12}" font-weight="700" font-family="system-ui">${r.end ? 'F' : r.tag}</text>`).join('');
-    const table = rows.map((r, i) => `<tr><td style="width:34px"><b>${r.tag}</b></td><td>${esc(r.name)}</td><td style="white-space:nowrap">${r.lat.toFixed(5)}, ${r.lon.toFixed(5)}</td><td>${fmtDist(r.d)}${u}</td><td>${dur ? (r.d > 0 ? fmtTime((dur * r.d) / dist) : '–') : ''}</td><td>${dur ? clock((dur * r.d) / dist) : ''}</td></tr>`).join('');
+    const table = rows.map((r, i) => `<tr><td style="width:34px"><b>${r.tag}</b></td><td>${esc(r.name)}</td><td style="white-space:nowrap">${r.lat.toFixed(5)}, ${r.lon.toFixed(5)}</td><td>${fmtDist(r.d)}${u}</td><td>${dur ? (r.d > 0 ? fmtTime((dur * r.d) / dist) : '–') : ''}</td><td>${dur ? clock((dur * r.d) / dist + r.wait) : ''}</td></tr>`).join('');
     const hills = $('hills').style.display !== 'none' ? `<div class="keep"><h3>Hills</h3><div>${esc($('climb').textContent)} · ${esc($('hillTop').textContent)}</div><svg viewBox="0 0 300 70" preserveAspectRatio="none" style="width:100%;height:70px;display:block;margin-top:4px">${$('hillSvg').innerHTML.replace(/rgba\(245,176,20,\.22\)/g, 'rgba(0,0,0,.12)').replace(/#f5b014/g, '#000')}</svg></div>` : '';
     const wx = $('wx').style.display !== 'none' ? `<div class="keep"><h3>Weather on the way</h3>${$('wxRows').innerHTML}<div style="margin-top:4px">${esc($('wxSum').textContent)} Forecast data from MET Norway, checked ${new Date().toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}.</div></div>` : '';
     const fuel = parseFloat($('range').value) > 0 && $('fuelMsg').textContent ? `<div class="keep"><h3>Fuel</h3><div>${esc($('fuelMsg').textContent)}</div></div>` : '';
@@ -591,12 +629,12 @@
     $('sheet').innerHTML = `
       <h1>${esc($('name').value.trim() || 'Ride sheet')}</h1>
       <div>${esc(day)}${kinds ? ' · ' + esc(kinds) : ''}</div>
-      <div class="facts"><span><b>${fmtDist(dist)}</b>${u}</span>${dur ? `<span><b>${fmtTime(dur)}</b> ${S.mode === 'walk' ? 'walking' : 'riding'}</span><span>Setting off <b>${clock(0)}</b></span><span>Back about <b>${clock(dur)}</b> plus stops</span>` : ''}</div>
+      <div class="facts"><span><b>${fmtDist(dist)}</b>${u}</span>${dur ? `<span><b>${fmtTime(dur)}</b> ${S.mode === 'walk' ? 'walking' : 'riding'}</span><span>Setting off <b>${clock(0)}</b></span><span>${loop ? 'Back' : 'There'} about <b>${clock(dur + wait)}</b>${wait ? `, with ${fmtTime(wait)} of stops` : ' plus stops'}</span>` : ''}</div>
       <svg viewBox="0 0 ${W} ${H}" style="width:100%;max-height:78mm;display:block;border:1px solid #999;border-radius:6px;margin-top:6px"><path d="${d}" fill="none" stroke="#000" stroke-width="3" stroke-linejoin="round" stroke-linecap="round"/>${dots}<text x="${W - 16}" y="26" text-anchor="middle" font-size="14" font-weight="700" font-family="system-ui">N</text><path d="M${W - 16},32v22M${W - 21},39l5,-7l5,7" fill="none" stroke="#000" stroke-width="1.5"/></svg>
       <div class="keep"><h3>Stops and shaping pins</h3><table><tr><th></th><th>Where</th><th>Map position</th><th>From the start</th><th>${dur ? 'Riding time' : ''}</th><th>${dur ? 'Clock' : ''}</th></tr>${table}</table></div>
       ${clSheet()}${fuel}${hills}${wx}${S.ride && (S.ride.started || (S.ride.moments || []).length) ? `<div class="keep"><h3>The ride as recorded</h3>${S.ride.started ? `<div>${esc(rideDay(S.ride.started))}${S.ride.times && S.ride.ended > S.ride.started ? `, ${rideClock(S.ride.started)} to ${rideClock(S.ride.ended)} (out for ${fmtTime((S.ride.ended - S.ride.started) / 1000)} with stops)` : ''}</div>` : ''}${(S.ride.moments || []).length ? `<table><tr><th></th><th>Moment</th><th>Map position</th><th>${S.ride.times ? 'Time' : ''}</th></tr>${S.ride.moments.map((m, i) => `<tr><td>${i + 1}</td><td>${esc(m.note || 'Moment')}</td><td>${m.lat.toFixed(5)}, ${m.lon.toFixed(5)}</td><td>${S.ride.times && m.t ? rideClock(m.t) : ''}</td></tr>`).join('')}</table>` : ''}</div>` : ''}
       <div class="keep" style="break-before:page;page-break-before:always;padding-top:12mm"><h3>Notes</h3><div class="lines">${"<div></div>".repeat(14)}</div></div>
-      <p style="margin-top:10px;font-size:11.5px">Planned with the Tarmac &amp; Trail Route Planner, tarmacandtrail.app/planner. Times are ${S.mode === 'walk' ? 'walking' : 'riding'} time only, so add your stops. Check the forecast again before you set off.</p>`;
+      <p style="margin-top:10px;font-size:11.5px">Planned with the Tarmac &amp; Trail Route Planner, tarmacandtrail.app/planner. ${wait ? 'Clock times include your timed stops.' : `Times are ${S.mode === 'walk' ? 'walking' : 'riding'} time only, so add your stops.`} Check the forecast again before you set off.</p>`;
     return true;
   }
   $('print').addEventListener('click', () => { if (buildSheet()) window.print(); });
@@ -614,7 +652,7 @@
     const cum = [0]; for (let i = 1; i < c.length; i++) cum.push(cum[i - 1] + hav(c[i - 1], c[i]));
     const k = S.route.dist > 0 && cum[cum.length - 1] > 0 ? S.route.dist / cum[cum.length - 1] : 1; // match the road distance shown
     const total = cum[cum.length - 1] * k;
-    const fills = S.locked ? [] : S.pts.map((p, i) => (p.fuel && i > 0 ? (S.route.legs[i - 1] ?? -1) : -1)).filter((i) => i > 0 && i < c.length).map((i) => cum[i] * k).sort((a, b) => a - b);
+    const fills = S.pts.map((p, i) => (p.fuel && i > 0 ? (S.route.legs[i - 1] ?? -1) : -1)).filter((i) => i > 0 && i < c.length).map((i) => cum[i] * k).sort((a, b) => a - b);
     let last = 0, worst = 0, low = -1;
     for (const d of [...fills, total]) { const gap = d - last; if (gap > worst) worst = gap; if (low < 0 && gap > range * 0.9) low = last + range * 0.85; last = d; }
     if (low < 0) { msg.textContent = `Fuel's fine. The longest stretch without a fill-up is ${fmtDist(worst)} ${units === 'km' ? 'km' : 'miles'}.`; msg.style.color = 'var(--green)'; return; }
@@ -635,7 +673,7 @@
     const first = i === 0, last = !S.round && n === st.length - 1 && st.length > 1 && i === S.pts.length - 1;
     const cls = first ? 's' : last ? 'f' : '';
     const txt = first ? 'S' : last ? 'F' : n;
-    return L.divIcon({ className: '', html: `<div class="pin ${cls}" style="width:28px;height:28px">${txt}</div>`, iconSize: [28, 28], iconAnchor: [14, 14] });
+    return L.divIcon({ className: '', html: `<div class="pin ${cls}" style="width:28px;height:28px">${txt}</div>${stopTag(p) ? `<div class="tag">${esc(stopTag(p))}</div>` : ''}`, iconSize: [28, 28], iconAnchor: [14, 14] });
   }
   // Shaping pins are lettered a, b, c in riding order, the same on the map, in the list and on the ride sheet.
   function shapeTag(p) { const n = S.pts.filter((q) => q.kind === 'shape').indexOf(p); return n < 0 ? '' : n < 26 ? String.fromCharCode(97 + n) : String(n + 1); }
@@ -749,13 +787,14 @@
       m.on('click', () => {
         const el = document.createElement('div');
         const inf = pinInfo(p, i);
-        el.innerHTML = `<b>${esc(pinName(p, i))}</b><div style="font-size:12.5px;margin:4px 0 2px"><span data-at>${p.at ? esc(p.at) + '<br>' : ''}</span>${inf.far ? esc(inf.far) + '<br>' : ''}Map position ${inf.pos}</div><div class="wrap"><button class="sm" data-copy>Copy position</button>${i > 0 ? `<button class="sm" data-a="kind">${p.kind === 'shape' ? 'Make it a stop' : 'Just shape the route'}</button>` : ''}<button class="sm" data-a="del">Remove</button></div>`;
+        el.innerHTML = `<b>${esc(pinName(p, i))}</b><div style="font-size:12.5px;margin:4px 0 2px"><span data-at>${p.at ? esc(p.at) + '<br>' : ''}</span>${inf.far ? esc(inf.far) + '<br>' : ''}Map position ${inf.pos}</div><div class="wrap"><button class="sm" data-copy>Copy position</button>${S.locked ? '' : '<button class="sm" data-a="del">Remove</button>'}</div>`;
+        if (!S.locked && (isMid(p) || p.kind === 'shape')) el.insertBefore(stopPicker(p), el.querySelector('.wrap'));
+        else if (!S.locked && i > 0) { const n = document.createElement('div'); n.className = 'dim'; n.style.fontSize = '12.5px'; n.textContent = 'This is the finish. Add another pin after it and you can make this one a timed stop.'; el.insertBefore(n, el.querySelector('.wrap')); }
         el.addEventListener('click', (ev) => {
           if (ev.target?.dataset?.copy !== undefined) { const b = ev.target; navigator.clipboard?.writeText(inf.pos).then(() => { b.textContent = 'Copied'; }).catch(() => { b.textContent = inf.pos; }); return; }
           const a = ev.target?.dataset?.a; if (!a) return;
           remember(); map.closePopup();
-          if (a === 'del') S.pts.splice(S.pts.indexOf(p), 1);
-          else p.kind = p.kind === 'shape' ? 'stop' : 'shape';
+          S.pts.splice(S.pts.indexOf(p), 1);
           reroute();
         });
         L.popup({ offset: [0, -8] }).setLatLng([p.lat, p.lon]).setContent(el).openOn(map);
@@ -785,10 +824,11 @@
       }
       const n = st.indexOf(p), first = i === 0, last = !S.round && n === st.length - 1 && st.length > 1 && i === S.pts.length - 1;
       const li = document.createElement('li');
-      li.innerHTML = `<span class="dot ${first ? 's' : last ? 'f' : ''}">${first ? 'S' : last ? 'F' : n}</span><span class="nm" title="${esc(pinName(p, i))}">${esc(pinName(p, i))}</span>` +
+      li.innerHTML = `<span class="dot ${first ? 's' : last ? 'f' : ''}">${first ? 'S' : last ? 'F' : n}</span><span class="nm" title="${esc(pinName(p, i))}">${esc(pinName(p, i))}${S.locked && stopTag(p) ? ` <span class="dim">${esc(stopTag(p))}</span>` : ''}</span>` +
         (S.locked ? '' : `<button class="sm" data-a="up" ${n === 0 ? 'disabled' : ''} aria-label="Move up">↑</button><button class="sm" data-a="down" ${n === st.length - 1 ? 'disabled' : ''} aria-label="Move down">↓</button><button class="sm" data-a="del" aria-label="Remove">✕</button>`);
       li.addEventListener('click', (ev) => {
         const a = ev.target?.dataset?.a;
+        if (ev.target.closest?.('.stopsel')) return;
         if (!a) { map.panTo([p.lat, p.lon]); return; }
         remember();
         if (a === 'del') S.pts.splice(S.pts.indexOf(p), 1);
@@ -799,13 +839,14 @@
         }
         reroute();
       });
+      if (!S.locked && isMid(p)) li.appendChild(stopPicker(p));
       ul.appendChild(li);
     });
     const shapes = S.pts.length - st.length;
     $('empty').style.display = S.pts.length ? 'none' : 'block';
     $('empty').textContent = S.locked ? 'This route came from a GPX file. Press "Edit this route" to change it.' : 'Search above or click the map to drop your start, then click again for each place you want to ride to.';
     if (S.locked) $('empty').style.display = 'block';
-    if (shapes && !S.locked) { const li = document.createElement('li'); li.innerHTML = `<span class="dim">The lettered pins only bend the route. They are not stops.</span>`; ul.appendChild(li); }
+    if (shapes && !S.locked) { const li = document.createElement('li'); li.innerHTML = `<span class="dim">The lettered pins only bend the route. They are not stops. Click one on the map if you want to stop there.</span>`; ul.appendChild(li); }
     // stats + buttons
     const has = c.length > 1;
     $('stats').style.display = has ? 'flex' : 'none';
@@ -815,7 +856,7 @@
     $('edit').style.display = S.locked ? '' : 'none';
     $('round').checked = S.round; $('round').disabled = S.locked;
     { const m = S.mode || 'drive', road = m === 'drive';
-      $('mode').value = m; $('timeL').textContent = m === 'walk' ? 'walking time' : 'riding time';
+      $('mode').value = m; $('timeL').textContent = (m === 'walk' ? 'walking time' : 'riding time') + (has && S.route.dur && stopSecs() ? `, ${fmtTime(S.route.dur + stopSecs())} with stops` : '');
       ['roadH', 'roadBox', 'fuelH', 'fuelBox'].forEach((x) => { $(x).style.display = road ? '' : 'none'; });
       $('loopDir').style.display = road ? '' : 'none';
       const note = { cycle: 'Uses cycle paths and quiet roads. Times are for a steady pedal. Loops go up to 60 miles.', mtb: 'Uses tracks, bridleways and lanes. Check a track is open to bikes before you rely on it. Loops go up to 60 miles.', walk: 'Uses footpaths and trails. Times are at walking pace, so a jog will be quicker. Loops go up to 60 miles.' }[m];
@@ -937,8 +978,11 @@
     // A shaping pin about every 5 miles of road (6 to 16 of them, leaving room under the 25 pin limit for stops), spaced by distance, so the new route keeps to
     // the roads that were ridden. Too few pins and the planner picks its own way between them, with odd doglegs.
     const cum = [0]; for (let i = 1; i < c.length; i++) cum.push(cum[i - 1] + hav(c[i - 1], c[i]));
-    const total = cum[cum.length - 1], n = Math.min(16, Math.max(6, Math.round(total / 8000))), pts = [];
-    for (let i = 0, j = 0; i <= n; i++) { const d = (total * i) / n; while (j < c.length - 1 && cum[j] < d) j++; const p = c[i === n ? c.length - 1 : j]; pts.push({ lat: p[0], lon: p[1], kind: i === 0 || i === n ? 'stop' : 'shape', name: i === 0 ? 'Start' : '' }); }
+    const total = cum[cum.length - 1], held = midStops(), n = Math.min(16, MAX_POINTS - 1 - held.length, Math.max(6, Math.round(total / 8000))), pts = [];
+    for (let i = 0, j = 0; i <= n; i++) { const d = (total * i) / n; while (j < c.length - 1 && cum[j] < d) j++; const p = c[i === n ? c.length - 1 : j]; pts.push({ lat: p[0], lon: p[1], kind: i === 0 || i === n ? 'stop' : 'shape', name: i === 0 ? 'Start' : '', j: i === n ? c.length - 1 : j }); }
+    // Stops that came with the route keep their place and their times.
+    held.forEach((x) => { const at = pts.findIndex((q) => q.j > x.i); pts.splice(at < 1 ? pts.length - 1 : at, 0, { ...x.p, j: x.i }); });
+    pts.forEach((q) => { delete q.j; });
     S.pts = pts; S.locked = false; S.round = false;
     reroute();
   });
@@ -1026,7 +1070,7 @@
             if (S.locked) return say('This route came from a GPX file. Press "Edit this route" to change it.');
             if (tooMany()) return;
             remember();
-            const pin = { lat: p.lat, lon: p.lon, kind: 'stop', name: p.name, keep: true, fuel: k === 'fuel' };
+            const pin = { lat: p.lat, lon: p.lon, kind: 'stop', name: p.name, keep: true, fuel: k === 'fuel', icon, mins: 30 };
             if (S.pts.length < 2) S.pts.push(pin); else S.pts.splice(insertIndex(p.lat, p.lon), 0, pin);
             reroute();
           });
@@ -1049,7 +1093,8 @@
   $('exp').addEventListener('click', () => {
     const c = S.route?.coords ?? []; if (c.length < 2) return;
     const nm = rideName();
-    const wpts = stops().map((p, i) => `  <wpt lat="${p.lat.toFixed(6)}" lon="${p.lon.toFixed(6)}"><name>${esc(p.name || (i === 0 ? 'Start' : 'Stop ' + i))}</name></wpt>`).join('\n');
+    const mid = midStops().map((x) => x.p);
+    const wpts = stops().map((p, i) => `  <wpt lat="${p.lat.toFixed(6)}" lon="${p.lon.toFixed(6)}"><name>${esc(p.name || (i === 0 ? 'Start' : 'Stop ' + i))}</name>${p.mins && mid.includes(p) ? `<desc>${p.mins} minute stop</desc>` : ''}</wpt>`).join('\n');
     const trk = c.map((p) => `      <trkpt lat="${p[0]}" lon="${p[1]}"/>`).join('\n');
     const gpx = `<?xml version="1.0" encoding="UTF-8"?>\n<gpx version="1.1" creator="Tarmac &amp; Trail route planner" xmlns="http://www.topografix.com/GPX/1/1">\n  <metadata><name>${esc(nm)}</name></metadata>\n${wpts}\n  <trk><name>${esc(nm)}</name>\n    <trkseg>\n${trk}\n    </trkseg>\n  </trk>\n</gpx>\n`;
     const a = document.createElement('a');
@@ -1090,6 +1135,15 @@
     if (out[out.length - 1] !== c[c.length - 1]) out.push(c[c.length - 1]);
     return out;
   }
+  /** The stops as the phone app reads them (shared_routes.extra.stops). at = metres along the line that is sent. */
+  function sendStops(c, out) {
+    const step = Math.max(1, Math.ceil(c.length / 3000)), cum = [0];
+    for (let i = 1; i < out.length; i++) cum.push(cum[i - 1] + hav(out[i - 1], out[i]));
+    return midStops().filter((x) => x.i >= 0).map(({ p, i }) => ({
+      lat: +p.lat.toFixed(5), lon: +p.lon.toFixed(5), name: String(p.name || '').slice(0, 80), at: Math.round(cum[Math.min(out.length - 1, Math.round(i / step))]),
+      ...(p.mins ? { mins: p.mins } : {}), ...(p.icon ? { icon: p.icon } : {}), ...(p.icon === '☕' ? { cafe: true } : {}),
+    }));
+  }
   $('send').addEventListener('click', async () => {
     const c = S.route?.coords ?? []; if (c.length < 2) return;
     say(''); busy(true, 'Getting your ride ready…');
@@ -1099,7 +1153,14 @@
       const uid = who?.user?.id; if (!uid) throw new Error("Couldn't reach Tarmac & Trail. Check your internet and try again.");
       const bytes = crypto.getRandomValues(new Uint8Array(10));
       const tok = Array.from(bytes, (b) => 'abcdefghijkmnpqrstuvwxyz23456789'[b % 32]).join('');
-      const { error } = await cloud.from('shared_routes').insert({ token: tok, user_id: uid, name: rideName().slice(0, 80), points: slim(c) });
+      const points = slim(c), sent = sendStops(c, points);
+      const row = { token: tok, user_id: uid, name: rideName().slice(0, 80), points };
+      let { error } = await cloud.from('shared_routes').insert(sent.length ? { ...row, extra: { stops: sent } } : row);
+      // If the server won't take the stops, the line still goes, and the rider is told.
+      if (error && sent.length) {
+        ({ error } = await cloud.from('shared_routes').insert(row));
+        if (!error) say("The ride is ready, but your stops couldn't go with it this time.", true);
+      }
       if (error) throw new Error("Couldn't save the ride just now. Try again in a minute.");
       const url = ROUTE_PAGE + '?t=' + tok;
       const qr = qrcode(0, 'M'); qr.addData(url); qr.make();
@@ -1131,6 +1192,14 @@
       S.pts = [{ lat: coords[0][0], lon: coords[0][1], kind: 'stop', name: 'Start' }, { lat: coords[coords.length - 1][0], lon: coords[coords.length - 1][1], kind: 'stop', name: 'Finish' }];
       S.route = { coords, legs: [coords.length - 1], dist: lineLen(coords), dur: 0 };
       if (row.name) $('name').value = String(row.name).slice(0, 80);
+      // Stops planned on the web come back with their times.
+      const st = (Array.isArray(row.extra?.stops) ? row.extra.stops : []).filter((x) => x && isFinite(x.lat) && isFinite(x.lon) && isFinite(x.at)).slice(0, MAX_POINTS - 8).sort((a, b) => a.at - b.at);
+      if (st.length) {
+        const legs = []; let d = 0, i = 0;
+        st.forEach((x) => { while (i < coords.length - 1 && d < x.at - 1) { i++; d += hav(coords[i - 1], coords[i]); } legs.push(i); });
+        S.pts.splice(1, 0, ...st.map((x) => ({ lat: +x.lat, lon: +x.lon, kind: 'stop', name: String(x.name || '').slice(0, 80), keep: !!x.name, ok: true, mins: STOP_MINS.includes(+x.mins) ? +x.mins : 0, icon: STOP_FOR.some(([v]) => v === x.icon) ? x.icon : '', fuel: x.icon === '⛽' })));
+        S.route.legs = [...legs, coords.length - 1];
+      }
       { const x = row.extra && typeof row.extra === 'object' ? row.extra : null;
         if (x) S.ride = { started: +x.started || 0, ended: +x.ended || 0, times: !!x.times,
           moments: (Array.isArray(x.moments) ? x.moments : []).filter((m) => m && isFinite(m.lat) && isFinite(m.lon) && Math.abs(m.lat) <= 90 && Math.abs(m.lon) <= 180).slice(0, 60).map((m) => ({ lat: +m.lat, lon: +m.lon, t: +m.t || 0, note: String(m.note || '').slice(0, 200) })) }; }
