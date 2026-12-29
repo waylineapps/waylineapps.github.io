@@ -1004,7 +1004,7 @@
       remember();
       S.locked = false; S.round = true;
       S.pts = [{ lat: from.lat, lon: from.lon, kind: 'stop', name: from.name || '', keep: !!from.name, ok: true }, ...r.shape.map((p) => ({ lat: p.lat, lon: p.lon, kind: 'shape', name: '', ok: true }))];
-      S.route = { coords: r.coords, legs: r.legs, dist: r.dist, dur: r.dur };
+      S.route = { coords: r.coords, legs: r.legs, dist: r.dist, dur: r.dur, steps: r.steps };
       $('again').disabled = false;
       draw(); fit();
       if (typeof r.turned === 'number') { const way = (h) => ['north', 'north east', 'east', 'south east', 'south', 'south west', 'west', 'north west'][Math.round(h / 45) % 8]; say(`Not enough road to the ${way(+$('loopDir').value)} for a loop that long, so this one swings round to the ${way(r.turned)}.`, true); }
@@ -1129,7 +1129,9 @@
   });
 
   // ---- send to phone ----
-  function slim(c, max = 3000) {
+  // Every point of the line up to this many (it was 3000): left out ones cut the corners off roundabouts on a long ride.
+  const MAX_LINE = 20000;
+  function slim(c, max = MAX_LINE) {
     const step = Math.max(1, Math.ceil(c.length / max));
     const out = c.filter((_, i) => i % step === 0);
     if (out[out.length - 1] !== c[c.length - 1]) out.push(c[c.length - 1]);
@@ -1137,12 +1139,45 @@
   }
   /** The stops as the phone app reads them (shared_routes.extra.stops). at = metres along the line that is sent. */
   function sendStops(c, out) {
-    const step = Math.max(1, Math.ceil(c.length / 3000)), cum = [0];
+    const step = Math.max(1, Math.ceil(c.length / MAX_LINE)), cum = [0];
     for (let i = 1; i < out.length; i++) cum.push(cum[i - 1] + hav(out[i - 1], out[i]));
     return midStops().filter((x) => x.i >= 0).map(({ p, i }) => ({
-      lat: +p.lat.toFixed(5), lon: +p.lon.toFixed(5), name: String(p.name || '').slice(0, 80), at: Math.round(cum[Math.min(out.length - 1, Math.round(i / step))]),
+      lat: +p.lat.toFixed(5), lon: +p.lon.toFixed(5), name: String(p.name || (p.at || '').split(',')[0]).slice(0, 80), at: Math.round(cum[Math.min(out.length - 1, Math.round(i / step))]),
       ...(p.mins ? { mins: p.mins } : {}), ...(p.icon ? { icon: p.icon } : {}), ...(p.icon === '☕' ? { cafe: true } : {}),
     }));
+  }
+  /**
+   * The turns, so the phone guides you exactly as on a ride planned in the app (readPlan in src/lib/plannerRoute.ts).
+   * They come from the same answer as the line. One line of text to keep it small: metres|type|exit|turn|pin|road.
+   * null when there are none (a GPX file, an opened ride, a route planned before this).
+   */
+  function sendPlan(c, out) {
+    const steps = S.route?.steps;
+    if (S.locked || !Array.isArray(steps) || !steps.length) return null;
+    // metres along the whole line -> metres along the line that is sent, which can have fewer points
+    const step = Math.max(1, Math.ceil(c.length / MAX_LINE)), full = [0], cum = [0];
+    for (let i = 1; i < c.length; i++) full.push(full[i - 1] + hav(c[i - 1], c[i]));
+    for (let i = 1; i < out.length; i++) cum.push(cum[i - 1] + hav(out[i - 1], out[i]));
+    const at = (k) => full[Math.min(c.length - 1, k * step)];
+    let k = 1;
+    const conv = (m) => {
+      if (step === 1) return m; // the whole line is sent: just as it came
+      while (k < out.length - 1 && at(k) < m) k++;
+      while (k > 1 && at(k - 1) > m) k--;
+      const a = at(k - 1), b = at(k);
+      return Math.round((cum[k - 1] + (b > a ? Math.max(0, Math.min(1, (m - a) / (b - a))) : 0) * (cum[k] - cum[k - 1])) * 1000) / 1000;
+    };
+    const pins = S.pts.filter(isMid);
+    const line = (roads) => steps.map((s) => [conv(s.m), s.type, s.exit || '', s.turn ?? '', s.leg ?? '', roads ? String(s.road || '').replace(/[|\n]/g, ' ').slice(0, 60) : ''].join('|')).join('\n');
+    let turns = line(true);
+    if (turns.length > 30000) turns = line(false); // a very long ride: the turns without the road names
+    if (turns.length > 40000) return null;
+    const first = S.pts[0], end = S.round ? first : S.pts[S.pts.length - 1];
+    return {
+      v: 1, turns, dur: Math.round(S.route.dur || 0), mode: S.mode || 'drive', twisty: S.twisty || 0, avM: !!S.avM, avT: !!S.avT, avF: !!S.avF, loop: !!S.round && !pins.some((p) => p.kind === 'stop'),
+      end: String(end.name || (end.at || '').split(',')[0]).slice(0, 80), at: [+end.lat.toFixed(6), +end.lon.toFixed(6)],
+      pins: pins.map((p) => ({ lat: +p.lat.toFixed(6), lon: +p.lon.toFixed(6), ...(p.kind === 'stop' ? { name: String(p.name || (p.at || '').split(',')[0]).slice(0, 80), ...(p.mins ? { mins: p.mins } : {}), ...(p.icon ? { icon: p.icon } : {}) } : { shape: 1 }) })),
+    };
   }
   $('send').addEventListener('click', async () => {
     const c = S.route?.coords ?? []; if (c.length < 2) return;
@@ -1153,13 +1188,15 @@
       const uid = who?.user?.id; if (!uid) throw new Error("Couldn't reach Tarmac & Trail. Check your internet and try again.");
       const bytes = crypto.getRandomValues(new Uint8Array(10));
       const tok = Array.from(bytes, (b) => 'abcdefghijkmnpqrstuvwxyz23456789'[b % 32]).join('');
-      const points = slim(c), sent = sendStops(c, points);
+      const points = slim(c), sent = sendStops(c, points), plan = sendPlan(c, points);
       const row = { token: tok, user_id: uid, name: rideName().slice(0, 80), points };
-      let { error } = await cloud.from('shared_routes').insert(sent.length ? { ...row, extra: { stops: sent } } : row);
+      let { error } = await cloud.from('shared_routes').insert(sent.length || plan ? { ...row, extra: { ...(sent.length ? { stops: sent } : {}), ...(plan ? { plan } : {}) } } : row);
+      // Too much for it with the turns: the stops on their own, as before.
+      if (error && plan && sent.length) ({ error } = await cloud.from('shared_routes').insert({ ...row, extra: { stops: sent } }));
       // If the server won't take the stops, the line still goes, and the rider is told.
-      if (error && sent.length) {
+      if (error && (sent.length || plan)) {
         ({ error } = await cloud.from('shared_routes').insert(row));
-        if (!error) say("The ride is ready, but your stops couldn't go with it this time.", true);
+        if (!error && sent.length) say("The ride is ready, but your stops couldn't go with it this time.", true);
       }
       if (error) throw new Error("Couldn't save the ride just now. Try again in a minute.");
       const url = ROUTE_PAGE + '?t=' + tok;
