@@ -66,6 +66,9 @@
   #modal .box { width: 100%; max-width: 420px; padding: 22px; text-align: center; background: var(--card); }
   #qr { background: #fff; border-radius: 14px; padding: 10px; display: inline-block; margin: 14px 0 10px; line-height: 0; }
   #qr svg, #qr img { width: 230px; height: 230px; }
+  #openApp { display: none; background: var(--amber); color: #111; font-weight: 800; font-size: 17px; text-decoration: none; border-radius: 12px; padding: 16px; margin: 14px 0 12px; }
+  #mNote { display: none; margin: 10px 0 0; padding: 10px 12px; border-radius: 10px; background: #2a2413; border: 1px solid #6b5413; font-size: 14px; }
+  #newer { display: none; margin-top: 10px; padding: 10px 12px; border-radius: 10px; background: #2a2413; border: 1px solid #6b5413; }
   #link { font-size: 13px; word-break: break-all; color: var(--dim); }
   a { color: var(--amber); }
   @media (max-width: 820px) {
@@ -143,6 +146,7 @@
     <p class="dim" style="margin:4px 0 0;font-size:11.5px">Forecast for the time you would reach each spot, timed stops included. Data from MET Norway.</p>
   </div>
   <div id="msg" role="alert"></div>
+  <div id="newer" role="alert">There's a newer version of this planner. Your route is kept.<button id="newerGo" class="main" style="margin-top:8px">Refresh now</button></div>
   <div class="wrap" style="margin-top:10px">
     <button class="sm" id="undo" disabled>Undo</button>
     <button class="sm" id="reverse" disabled>Reverse</button>
@@ -236,7 +240,9 @@
 <div id="modal" role="dialog" aria-modal="true" aria-labelledby="mTitle">
   <div class="box">
     <h1 id="mTitle">Scan with your phone</h1>
-    <p class="dim">Point your phone's camera at the code. The ride opens in Tarmac &amp; Trail, ready to follow.</p>
+    <p class="dim" id="mText">Point your phone's camera at the code. The ride opens in Tarmac &amp; Trail, ready to follow.</p>
+    <p id="mNote" role="alert"></p>
+    <a id="openApp" href="#">Open in Tarmac &amp; Trail</a>
     <div id="qr"></div>
     <div id="link"></div>
     <div class="row" style="margin-top:14px">
@@ -1090,18 +1096,27 @@
     if (st.length >= 2) return st[0].name + ' to ' + st[st.length - 1].name;
     return 'Planned ride';
   }
-  $('exp').addEventListener('click', () => {
-    const c = S.route?.coords ?? []; if (c.length < 2) return;
-    const nm = rideName();
-    const mid = midStops().map((x) => x.p);
-    const wpts = stops().map((p, i) => `  <wpt lat="${p.lat.toFixed(6)}" lon="${p.lon.toFixed(6)}"><name>${esc(p.name || (i === 0 ? 'Start' : 'Stop ' + i))}</name>${p.mins && mid.includes(p) ? `<desc>${p.mins} minute stop</desc>` : ''}</wpt>`).join('\n');
+  /** The GPX file, with the turns and stops in a part of its own: other sat navs pass over it, our app reads it (parseGpx in src/lib/gpx.ts). */
+  function rideGpx(all, nm) {
+    // The same points as a sent ride, as the turns are measured along them.
+    const c = slim(all), plan = sendPlan(all, c), sent = sendStops(all, c), mid = midStops().map((x) => x.p);
+    const xml = (t) => String(t).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+    const extra = plan || sent.length ? `  <extensions>\n    <tt:ride xmlns:tt="https://tarmacandtrail.app/gpx">${xml(JSON.stringify({ n: c.length, ...(sent.length ? { stops: sent } : {}), ...(plan ? { plan } : {}) }))}</tt:ride>\n  </extensions>\n` : '';
+    const wpts = stops().map((p, i) => `  <wpt lat="${p.lat.toFixed(6)}" lon="${p.lon.toFixed(6)}"><name>${xml(p.name || (i === 0 ? 'Start' : 'Stop ' + i))}</name>${p.mins && mid.includes(p) ? `<desc>${p.mins} minute stop</desc>` : ''}</wpt>`).join('\n');
     const trk = c.map((p) => `      <trkpt lat="${p[0]}" lon="${p[1]}"/>`).join('\n');
-    const gpx = `<?xml version="1.0" encoding="UTF-8"?>\n<gpx version="1.1" creator="Tarmac &amp; Trail route planner" xmlns="http://www.topografix.com/GPX/1/1">\n  <metadata><name>${esc(nm)}</name></metadata>\n${wpts}\n  <trk><name>${esc(nm)}</name>\n    <trkseg>\n${trk}\n    </trkseg>\n  </trk>\n</gpx>\n`;
+    return `<?xml version="1.0" encoding="UTF-8"?>\n<gpx version="1.1" creator="Tarmac &amp; Trail route planner" xmlns="http://www.topografix.com/GPX/1/1">\n  <metadata><name>${xml(nm)}</name></metadata>\n${wpts}\n  <trk><name>${xml(nm)}</name>\n    <trkseg>\n${trk}\n    </trkseg>\n  </trk>\n${extra}</gpx>\n`;
+  }
+  $('exp').addEventListener('click', async () => {
+    if ((S.route?.coords ?? []).length < 2) return;
+    say(''); await needTurns();
+    const c = S.route?.coords ?? []; if (c.length < 2) return;
+    const nm = rideName(), gpx = rideGpx(c, nm);
     const a = document.createElement('a');
     a.href = URL.createObjectURL(new Blob([gpx], { type: 'application/gpx+xml' }));
     a.download = nm.replace(/[^a-z0-9 _-]+/gi, '').trim().replace(/\s+/g, '-') + '.gpx';
     document.body.appendChild(a); a.click(); a.remove();
     setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+    if (!sendPlan(c, slim(c))) say(NO_TURNS, true);
   });
   $('imp').addEventListener('click', () => $('file').click());
   $('file').addEventListener('change', async () => {
@@ -1115,13 +1130,18 @@
       if (nodes.length < 2) nodes = [...doc.getElementsByTagName('rtept')];
       const c = nodes.map((n) => [parseFloat(n.getAttribute('lat')), parseFloat(n.getAttribute('lon'))]).filter((p) => isFinite(p[0]) && isFinite(p[1]) && Math.abs(p[0]) <= 90 && Math.abs(p[1]) <= 180);
       if (c.length < 2) throw new Error('No route found in that GPX file.');
-      const step = Math.max(1, Math.ceil(c.length / 5000));
-      const coords = c.filter((_, i) => i % step === 0 || i === c.length - 1).map((p) => [+p[0].toFixed(5), +p[1].toFixed(5)]);
+      // One of our own files: its turns and stops, if the line is still the one they were made for.
+      let own = null;
+      try { own = JSON.parse(doc.getElementsByTagNameNS('https://tarmacandtrail.app/gpx', 'ride')[0]?.textContent || 'null'); } catch (e) {}
+      if (own?.n !== c.length) own = null;
+      const step = own ? 1 : Math.max(1, Math.ceil(c.length / 5000));
+      const coords = own ? c : c.filter((_, i) => i % step === 0 || i === c.length - 1).map((p) => [+p[0].toFixed(5), +p[1].toFixed(5)]);
       remember();
       reqId++;
       S.locked = true; S.round = false; S.ride = null;
       S.pts = [{ lat: coords[0][0], lon: coords[0][1], kind: 'stop', name: 'Start' }, { lat: coords[coords.length - 1][0], lon: coords[coords.length - 1][1], kind: 'stop', name: 'Finish' }];
       S.route = { coords, legs: [coords.length - 1], dist: lineLen(coords), dur: 0 };
+      S.came = goodPlan(own?.plan); putStops(own?.stops);
       const nm = doc.querySelector('trk > name, rte > name, metadata > name')?.textContent?.trim();
       if (nm) $('name').value = nm.slice(0, 80);
       draw(); fit();
@@ -1146,14 +1166,33 @@
       ...(p.mins ? { mins: p.mins } : {}), ...(p.icon ? { icon: p.icon } : {}), ...(p.icon === '☕' ? { cafe: true } : {}),
     }));
   }
+  /** Stops that came with a line (a sent ride, or our own GPX file): back on it with their times. */
+  function putStops(list) {
+    const coords = S.route.coords;
+    const st = (Array.isArray(list) ? list : []).filter((x) => x && isFinite(x.lat) && isFinite(x.lon) && isFinite(x.at)).slice(0, MAX_POINTS - 8).sort((a, b) => a.at - b.at);
+    if (!st.length) return;
+    const legs = []; let d = 0, i = 0;
+    st.forEach((x) => { while (i < coords.length - 1 && d < x.at - 1) { i++; d += hav(coords[i - 1], coords[i]); } legs.push(i); });
+    S.pts.splice(1, 0, ...st.map((x) => ({ lat: +x.lat, lon: +x.lon, kind: 'stop', name: String(x.name || '').slice(0, 80), keep: !!x.name, ok: true, mins: STOP_MINS.includes(+x.mins) ? +x.mins : 0, icon: STOP_FOR.some(([v]) => v === x.icon) ? x.icon : '', fuel: x.icon === '⛽' })));
+    S.route.legs = [...legs, coords.length - 1];
+  }
+  /** Turns that came with a line, to go on with it unchanged. The app checks them against the line itself (readPlan). */
+  const goodPlan = (p) => (p && p.v === 1 && typeof p.turns === 'string' && p.turns && p.turns.length <= 40000 && Array.isArray(p.pins) ? p : null);
+  const NO_TURNS = "This one goes without its turn-by-turn directions, so the app will look up the bends as you ride. ";
+  /** A route remembered from before the planner made turns: planned once more, so they're never left out without a word. */
+  async function needTurns() {
+    if (S.locked || (Array.isArray(S.route?.steps) && S.route.steps.length) || S.pts.length < 2) return;
+    await reroute();
+  }
   /**
    * The turns, so the phone guides you exactly as on a ride planned in the app (readPlan in src/lib/plannerRoute.ts).
    * They come from the same answer as the line. One line of text to keep it small: metres|type|exit|turn|pin|road.
-   * null when there are none (a GPX file, an opened ride, a route planned before this).
+   * null when there are none (someone else's GPX file, a recorded ride). An opened ride that came with its turns keeps them.
    */
   function sendPlan(c, out) {
     const steps = S.route?.steps;
-    if (S.locked || !Array.isArray(steps) || !steps.length) return null;
+    if (S.locked) return out.length === c.length ? S.came || null : null;
+    if (!Array.isArray(steps) || !steps.length) return null;
     // metres along the whole line -> metres along the line that is sent, which can have fewer points
     const step = Math.max(1, Math.ceil(c.length / MAX_LINE)), full = [0], cum = [0];
     for (let i = 1; i < c.length; i++) full.push(full[i - 1] + hav(c[i - 1], c[i]));
@@ -1180,31 +1219,43 @@
     };
   }
   $('send').addEventListener('click', async () => {
-    const c = S.route?.coords ?? []; if (c.length < 2) return;
+    if ((S.route?.coords ?? []).length < 2) return;
     say(''); busy(true, 'Getting your ride ready…');
     try {
+      if (await newer()) return refresh("The planner has just been updated. Your route is still here: press Send to my phone again.");
+      await needTurns();
+      const c = S.route?.coords ?? []; if (c.length < 2) return;
       await token();
       const { data: who } = await cloud.auth.getUser();
       const uid = who?.user?.id; if (!uid) throw new Error("Couldn't reach Tarmac & Trail. Check your internet and try again.");
       const bytes = crypto.getRandomValues(new Uint8Array(10));
       const tok = Array.from(bytes, (b) => 'abcdefghijkmnpqrstuvwxyz23456789'[b % 32]).join('');
       const points = slim(c), sent = sendStops(c, points), plan = sendPlan(c, points);
+      let note = plan ? '' : NO_TURNS + (S.locked ? 'For full directions press Done, then Edit this route, and send it again.' : 'Press Done and send it again in a minute to try for them.');
       const row = { token: tok, user_id: uid, name: rideName().slice(0, 80), points };
       let { error } = await cloud.from('shared_routes').insert(sent.length || plan ? { ...row, extra: { ...(sent.length ? { stops: sent } : {}), ...(plan ? { plan } : {}) } } : row);
       // Too much for it with the turns: the stops on their own, as before.
+      if (error && plan) note = NO_TURNS + 'Press Done and send it again in a minute to try for them.';
       if (error && plan && sent.length) ({ error } = await cloud.from('shared_routes').insert({ ...row, extra: { stops: sent } }));
       // If the server won't take the stops, the line still goes, and the rider is told.
       if (error && (sent.length || plan)) {
         ({ error } = await cloud.from('shared_routes').insert(row));
-        if (!error && sent.length) say("The ride is ready, but your stops couldn't go with it this time.", true);
+        if (!error && sent.length) note = "The ride is ready, but your stops and the turn-by-turn directions couldn't go with it this time. Press Done and send it again in a minute to try for them.";
       }
       if (error) throw new Error("Couldn't save the ride just now. Try again in a minute.");
       const url = ROUTE_PAGE + '?t=' + tok;
       const qr = qrcode(0, 'M'); qr.addData(url); qr.make();
       $('qr').innerHTML = qr.createSvgTag(6, 0);
-      $('link').textContent = url;
+      { const a = document.createElement('a'); a.href = url; a.textContent = url; $('link').replaceChildren(a); }
+      // Planned on the phone itself: it can't scan its own screen, so a button opens the app (the same links as the route page).
+      const ua = navigator.userAgent, droid = /android/i.test(ua), onPhone = droid || /iphone|ipad|ipod/i.test(ua);
+      $('openApp').href = droid ? 'intent://route?t=' + tok + '#Intent;scheme=wayline;package=com.ridewithustwo.wayline;S.browser_fallback_url=' + encodeURIComponent(url) + ';end' : 'wayline://route?t=' + tok;
+      $('openApp').style.display = onPhone ? 'block' : 'none'; $('qr').style.display = onPhone ? 'none' : '';
+      $('mTitle').textContent = onPhone ? 'Your ride is ready' : 'Scan with your phone';
+      $('mText').textContent = onPhone ? "Press the button and it opens in Tarmac & Trail, ready to follow. Don't have the app yet? Open the link below." : "Point your phone's camera at the code. The ride opens in Tarmac & Trail, ready to follow.";
+      $('mNote').textContent = note; $('mNote').style.display = note ? 'block' : 'none';
       $('modal').style.display = 'grid';
-      $('close').focus();
+      (onPhone ? $('openApp') : $('close')).focus();
     } catch (e) { say(e.message); } finally { busy(false); }
   });
   const closeModal = () => { $('modal').style.display = 'none'; };
@@ -1230,13 +1281,8 @@
       S.route = { coords, legs: [coords.length - 1], dist: lineLen(coords), dur: 0 };
       if (row.name) $('name').value = String(row.name).slice(0, 80);
       // Stops planned on the web come back with their times.
-      const st = (Array.isArray(row.extra?.stops) ? row.extra.stops : []).filter((x) => x && isFinite(x.lat) && isFinite(x.lon) && isFinite(x.at)).slice(0, MAX_POINTS - 8).sort((a, b) => a.at - b.at);
-      if (st.length) {
-        const legs = []; let d = 0, i = 0;
-        st.forEach((x) => { while (i < coords.length - 1 && d < x.at - 1) { i++; d += hav(coords[i - 1], coords[i]); } legs.push(i); });
-        S.pts.splice(1, 0, ...st.map((x) => ({ lat: +x.lat, lon: +x.lon, kind: 'stop', name: String(x.name || '').slice(0, 80), keep: !!x.name, ok: true, mins: STOP_MINS.includes(+x.mins) ? +x.mins : 0, icon: STOP_FOR.some(([v]) => v === x.icon) ? x.icon : '', fuel: x.icon === '⛽' })));
-        S.route.legs = [...legs, coords.length - 1];
-      }
+      putStops(row.extra?.stops);
+      S.came = goodPlan(row.extra?.plan); // sent on again, it still has its turns
       { const x = row.extra && typeof row.extra === 'object' ? row.extra : null;
         if (x) S.ride = { started: +x.started || 0, ended: +x.ended || 0, times: !!x.times,
           moments: (Array.isArray(x.moments) ? x.moments : []).filter((m) => m && isFinite(m.lat) && isFinite(m.lon) && Math.abs(m.lat) <= 90 && Math.abs(m.lon) <= 180).slice(0, 60).map((m) => ({ lat: +m.lat, lon: +m.lon, t: +m.t || 0, note: String(m.note || '').slice(0, 200) })) }; }
@@ -1247,13 +1293,47 @@
     } finally { busy(false); }
   }
 
+  // ---- is this the newest page? A browser, or a tab left open, can go on running an old one ----
+  let askedAt = 0;
+  /** True when the website has a newer copy of this page than the one running. Never holds anything up without signal. */
+  async function newer() {
+    try {
+      const stop = new AbortController(), timer = setTimeout(() => stop.abort(), 4000);
+      const r = await fetch(location.pathname, { method: 'HEAD', cache: 'no-store', signal: stop.signal }).finally(() => clearTimeout(timer));
+      const theirs = Date.parse(r.ok ? r.headers.get('last-modified') : ''), mine = Date.parse(document.lastModified);
+      if (!(theirs > mine + 1000)) return false;
+      // Fetched afresh once already and still older: the website itself is part way through changing, so carry on.
+      return sessionStorage.getItem('tt.fresh') !== String(theirs) ? theirs : false;
+    } catch (e) { return false; }
+  }
+  /** The newest page, with the route and its name kept. */
+  async function refresh(why) {
+    try {
+      const at = await newer(); if (at) sessionStorage.setItem('tt.fresh', String(at));
+      sessionStorage.setItem('tt.back', JSON.stringify({ name: $('name').value, why: why || '' }));
+      localStorage.setItem('tt.plan', snap());
+      await fetch(location.pathname, { cache: 'reload' });
+    } catch (e) {}
+    location.reload();
+  }
+  async function checkNewer() {
+    if (Date.now() - askedAt < 300000) return;
+    askedAt = Date.now();
+    if (!(await newer())) return;
+    if (!undo.length && !working && $('modal').style.display !== 'grid') refresh(); else $('newer').style.display = 'block';
+  }
+  $('newerGo').addEventListener('click', () => refresh());
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') checkNewer(); });
+  window.addEventListener('pageshow', (e) => { if (e.persisted) checkNewer(); });
+
   // ---- start: bring back the last plan on this computer ----
   try {
     const saved = JSON.parse(localStorage.getItem('tt.plan') || 'null');
     if (saved && Array.isArray(saved.pts)) { S = { ...S, ...saved }; }
   } catch (e) {}
   draw(); fit();
-  openShared();
+  try { const b = JSON.parse(sessionStorage.getItem('tt.back') || 'null'); sessionStorage.removeItem('tt.back'); if (b) { if (b.name) $('name').value = String(b.name).slice(0, 80); if (b.why) say(b.why, true); } } catch (e) {}
+  openShared().then(checkNewer);
 })();
 </script>
 </body>
