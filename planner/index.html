@@ -378,8 +378,10 @@
   const STOP_FOR = [['', 'Just a stop'], ['☕', '☕ Café or brew'], ['⛽', '⛽ Fuel'], ['🍴', '🍴 Food'], ['🅿️', '🅿️ Parking'], ['🚻', '🚻 Toilets'], ['🏍', '🏍 Bike shop'], ['🏧', '🏧 Cash'], ['🛏', '🛏 Hotel']];
   // The first pin is the start, and the last one is the finish unless you're riding back to the start.
   const isMid = (p) => { const i = S.pts.indexOf(p); return i > 0 && (S.round || i < S.pts.length - 1); };
+  /** Only passed through, silently: a pin clicked on the map and left as it is, just as in the phone app. Give it a time or a use, or pick it from a search, and it's a stop. */
+  const passes = (p) => p.kind === 'shape' || (isMid(p) && !p.name && !p.mins && !p.icon && !p.fuel && !p.set);
   /** The real stops on the way, with where each one is on the line (i = place in the route's points). */
-  const midStops = () => S.pts.map((p, k) => ({ p, i: S.route?.legs?.[k - 1] ?? -1 })).filter((x) => x.p.kind === 'stop' && isMid(x.p));
+  const midStops = () => S.pts.map((p, k) => ({ p, i: S.route?.legs?.[k - 1] ?? -1 })).filter((x) => isMid(x.p) && !passes(x.p));
   const stopSecs = (before = Infinity) => midStops().reduce((a, x) => a + (x.i < before ? (x.p.mins || 0) * 60 : 0), 0);
   const stopTag = (p) => (isMid(p) && p.kind === 'stop' ? [p.icon, p.mins ? p.mins + ' min' : ''].filter(Boolean).join(' ') : '');
   function setStop(p, patch) { remember(); Object.assign(p, patch); draw(); }
@@ -392,13 +394,13 @@
     STOP_MINS.forEach((m) => how.add(new Option(`Stop for ${m} min`, String(m))));
     how.add(new Option('Just pass through', 'pass'));
     STOP_FOR.forEach(([v, t]) => why.add(new Option(t, v)));
-    how.value = p.kind === 'shape' ? 'pass' : String(p.mins || 0); why.value = p.icon || '';
-    why.style.display = p.kind === 'shape' ? 'none' : '';
+    how.value = passes(p) ? 'pass' : String(p.mins || 0); why.value = p.icon || '';
+    why.style.display = passes(p) ? 'none' : '';
     how.addEventListener('change', () => {
       const pass = how.value === 'pass'; why.style.display = pass ? 'none' : ''; if (pass) why.value = '';
-      setStop(p, pass ? { kind: 'shape', mins: 0, icon: '', fuel: false } : { kind: 'stop', mins: +how.value });
+      setStop(p, pass ? { kind: 'shape', mins: 0, icon: '', fuel: false } : { kind: 'stop', mins: +how.value, set: true });
     });
-    why.addEventListener('change', () => setStop(p, { icon: why.value, fuel: why.value === '⛽' }));
+    why.addEventListener('change', () => setStop(p, { icon: why.value, fuel: why.value === '⛽', set: true }));
     el.append(how, why);
     return el;
   }
@@ -1009,7 +1011,7 @@
       if (id !== reqId) return;
       remember();
       S.locked = false; S.round = true;
-      S.pts = [{ lat: from.lat, lon: from.lon, kind: 'stop', name: from.name || '', keep: !!from.name, ok: true }, ...r.shape.map((p) => ({ lat: p.lat, lon: p.lon, kind: 'shape', name: '', ok: true }))];
+      S.pts = [{ lat: from.lat, lon: from.lon, kind: 'stop', name: from.name || '', keep: !!from.name, ok: true }, ...r.shape.map((p) => ({ lat: p.lat, lon: p.lon, kind: 'shape', name: '', ok: true, made: true }))];
       S.route = { coords: r.coords, legs: r.legs, dist: r.dist, dur: r.dur, steps: r.steps };
       $('again').disabled = false;
       draw(); fit();
@@ -1173,7 +1175,7 @@
     if (!st.length) return;
     const legs = []; let d = 0, i = 0;
     st.forEach((x) => { while (i < coords.length - 1 && d < x.at - 1) { i++; d += hav(coords[i - 1], coords[i]); } legs.push(i); });
-    S.pts.splice(1, 0, ...st.map((x) => ({ lat: +x.lat, lon: +x.lon, kind: 'stop', name: String(x.name || '').slice(0, 80), keep: !!x.name, ok: true, mins: STOP_MINS.includes(+x.mins) ? +x.mins : 0, icon: STOP_FOR.some(([v]) => v === x.icon) ? x.icon : '', fuel: x.icon === '⛽' })));
+    S.pts.splice(1, 0, ...st.map((x) => ({ lat: +x.lat, lon: +x.lon, kind: 'stop', name: String(x.name || '').slice(0, 80), keep: !!x.name, ok: true, set: true, mins: STOP_MINS.includes(+x.mins) ? +x.mins : 0, icon: STOP_FOR.some(([v]) => v === x.icon) ? x.icon : '', fuel: x.icon === '⛽' })));
     S.route.legs = [...legs, coords.length - 1];
   }
   /** Turns that came with a line, to go on with it unchanged. The app checks them against the line itself (readPlan). */
@@ -1213,9 +1215,9 @@
     if (turns.length > 40000) return null;
     const first = S.pts[0], end = S.round ? first : S.pts[S.pts.length - 1];
     return {
-      v: 1, turns, dur: Math.round(S.route.dur || 0), mode: S.mode || 'drive', twisty: S.twisty || 0, avM: !!S.avM, avT: !!S.avT, avF: !!S.avF, loop: !!S.round && !pins.some((p) => p.kind === 'stop'),
+      v: 1, turns, dur: Math.round(S.route.dur || 0), mode: S.mode || 'drive', twisty: S.twisty || 0, avM: !!S.avM, avT: !!S.avT, avF: !!S.avF, loop: !!S.round && pins.some((p) => p.made) && pins.every((p) => p.kind === 'shape'),
       end: String(end.name || (end.at || '').split(',')[0]).slice(0, 80), at: [+end.lat.toFixed(6), +end.lon.toFixed(6)],
-      pins: pins.map((p) => ({ lat: +p.lat.toFixed(6), lon: +p.lon.toFixed(6), ...(p.kind === 'stop' ? { name: String(p.name || (p.at || '').split(',')[0]).slice(0, 80), ...(p.mins ? { mins: p.mins } : {}), ...(p.icon ? { icon: p.icon } : {}) } : { shape: 1 }) })),
+      pins: pins.map((p) => ({ lat: +p.lat.toFixed(6), lon: +p.lon.toFixed(6), name: String(p.name || (p.at || '').split(',')[0]).slice(0, 80), ...(!passes(p) ? { ...(p.mins ? { mins: p.mins } : {}), ...(p.icon ? { icon: p.icon } : {}) } : { shape: 1 }) })),
     };
   }
   $('send').addEventListener('click', async () => {
