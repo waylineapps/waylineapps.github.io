@@ -23,13 +23,13 @@
 <body>
 <main>
   <h1>Tarmac & Trail Privacy Policy</h1>
-  <p class="updated">Tarmac & Trail: Ride Journal · last updated 26 December 2026</p>
+  <p class="updated">Tarmac & Trail: Ride Journal · last updated 30 December 2026</p>
 
   <h2>Who we are</h2>
   <p>Tarmac &amp; Trail (the app and the tarmacandtrail.app website) is run by Wayline Apps Limited, a company registered in England and Wales, company number 17608492. Wayline Apps Limited is responsible for your data (the "data controller"). Our address is Unit 29 Highcroft Industrial Estate, Enterprise Road, Waterlooville PO8 0BT, and you can email us at <a href="mailto:support@tarmacandtrail.app">support@tarmacandtrail.app</a>.</p>
 
   <h2>The short version</h2>
-  <p>Tarmac & Trail never sells or shares your data. There are no adverts, no trackers and no data brokers. Your trips stay on your phone unless you choose to share them.</p>
+  <p>Tarmac & Trail never sells or shares your data. There are no adverts, no trackers and no data brokers. Your trips stay on your phone unless you turn on automatic backup or the heatmap, or choose to share them.</p>
 
   <h2>Stored on your phone</h2>
   <p>Your recorded trips, routes, photos, notes, Moments and settings are kept on your phone. Tarmac & Trail does not upload them unless you turn on automatic backup. Deleting the app deletes them from the phone. You can save everything to a backup file that you keep yourself.</p>
@@ -44,13 +44,13 @@
   <p>If you add a photo to a Moment, Tarmac & Trail uses the camera or your photo library to get it and keeps a copy on your phone. If you save a story card, Tarmac & Trail saves the image to your photos. Photos are not uploaded unless you turn on automatic backup.</p>
 
   <h2>Motion sensors</h2>
-  <p>During a recording, Tarmac & Trail uses the phone's motion sensors to estimate lean angle and braking, and to spot a possible crash. This stays on your phone.</p>
+  <p>During a recording, Tarmac & Trail uses the phone's motion sensors to estimate lean angle and braking. If crash detection is on, they are also used to spot a possible crash, both while you record and while you follow directions without recording. This stays on your phone, unless you turn on automatic backup: then the lean and braking saved with a trip are backed up with it.</p>
 
   <h2>Imported routes</h2>
   <p>If a GPX file you import has no heights, Tarmac &amp; Trail looks them up once from openrouteservice (run by HeiGIT in Germany) by sending just the route's map points. Nothing about you is sent, and nothing is kept by us.</p>
 
   <h2>Sat nav</h2>
-  <p>If you use sat nav or follow a route, the place you search for, your starting position and your destination are sent to OpenRouteService (run by HeiGIT in Germany) to find places and plan the route, and again if it needs to re-route. Nothing else about you is sent, and we do not keep it. When you type a UK postcode, it is also looked up with the free postcodes.io service. When you type a house number, the address you typed and a rough map point near you are sent to TomTom to find the house. Your Home, favourites and last few destinations are saved on your phone only.</p>
+  <p>When you search for a place in the app, on CarPlay or on Android Auto, the words you search for and your position (to about 10 metres) can be sent to TomTom and to openrouteservice (run by HeiGIT in Germany), to find the place and put nearby matches first. If you use sat nav or follow a route, your starting position, any stops and your destination are sent to openrouteservice to plan the route, and again if it needs to re-route. Twisty routes, and routes that avoid motorways, tolls or ferries, are planned by TomTom in the same way. TomTom is also sent a map point when the app looks for cafés, fuel and other places nearby (break reminders do this too), and when it looks up the name of a spot: a pin you drop, a meeting point, or where a ride you recorded started and ended (never within 1 km of your saved Home). In the app, most of these requests go through our own server (Supabase). Nothing else about you is sent, and we do not keep it. When you search for a UK postcode, it is also looked up with the free postcodes.io service. Your Home, favourites and last few destinations are kept on your phone, unless you turn on automatic backup: then they are backed up too.</p>
 
   <h2>Speed limits</h2>
   <p>To show speed limits and speed camera warnings, Tarmac &amp; Trail downloads small map tiles of the roads around you from our own server (Supabase), made from OpenStreetMap data. It asks for the tile around a map point near you about every half mile while a map screen is open. Nothing about you is sent, and we do not keep it.</p>
@@ -85,7 +85,7 @@
     <li><strong>MET Norway:</strong> weather forecasts, asked by our server for a rough map point, never with anything about you.</li>
     <li><strong>openrouteservice (HeiGIT):</strong> sat nav place search and routes, and heights for imported routes.</li>
     <li><strong>postcodes.io:</strong> finds a UK postcode you type into sat nav search.</li>
-    <li><strong>TomTom:</strong> finds a house number you type into sat nav search, and satellite map images.</li>
+    <li><strong>TomTom:</strong> sat nav place search, places nearby, some routes, and satellite map images.</li>
     <li><strong>OpenFreeMap / OpenStreetMap:</strong> map images. They see which map area is being loaded, not who you are.</li>
   </ul>
   <p>We only send each of them what its feature needs.</p>
